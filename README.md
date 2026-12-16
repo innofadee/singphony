@@ -1,17 +1,24 @@
 # Singphony
 
-A PWA (Progressive Web App) for learning to sing from sheet music (photos, PDFs, or MusicXML) by turning scores into interactive, part-selectable MIDI playback.
+A static PWA (Progressive Web App) for learning to sing from choir/lead sheets using interactive part-selectable Web Audio playback, chord backing, and A-B measure looping.
 
-## Planned Features
+## Features
 
-- Multi-page score upload (camera, photos, PDF)
-- Single-line & multi-part (e.g., SATB choir) part selection & volume mixing
-- Distinguish vocal parts from piano accompaniment
-- Auto-generated simple chord backing
+- Play published scores from `library/` (hosted via GitHub Pages)
+- Multi-part (e.g., SATB choir / vocal + piano) selection, solo/mute, and volume mixing
+- Auto-generated chord accompaniment
 - Adjustable BPM & transpose
-- Measure-based A-B loop practice
+- Measure-based A-B loop practice with vocal-entry / section quick-jump cues
 
-## Local Development
+## Adding Songs (Local OMR Pipeline)
+
+Process PDFs, images, or `.musicxml` files locally and push them to `library/`:
+
+```bash
+python3 tools/add_song.py <score.pdf|image.png|score.musicxml> [--title "Song Title"] [--push]
+```
+
+## Local Preview
 
 ```bash
 python3 -m http.server 8080
