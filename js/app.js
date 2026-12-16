@@ -42,6 +42,8 @@ class SingphonyApp {
 
       guideNote: document.getElementById('guideNote'),
       guideSolfege: document.getElementById('guideSolfege'),
+      guideNextNote: document.getElementById('guideNextNote'),
+      guideNextSolfege: document.getElementById('guideNextSolfege'),
       guideChord: document.getElementById('guideChord'),
       guideKey: document.getElementById('guideKey'),
       guideLyric: document.getElementById('guideLyric'),
@@ -293,14 +295,7 @@ class SingphonyApp {
     this.renderCueJumpBar();
     this.renderMeasureGrid();
     this.renderChordSourceHint();
-    this.renderProgress({
-      isCountIn: false,
-      beat: 0,
-      measure: score.measures[0],
-      beatInMeasure: 1,
-      vocalNote: null,
-      lyric: '',
-    });
+    this.engine.emitProgress(0);
   }
 
   updateBpm(val) {
@@ -412,7 +407,11 @@ class SingphonyApp {
       btn.type = 'button';
       btn.className = `spotlight-btn${this.spotlightPartId === partId ? ' active' : ''}`;
       btn.textContent = label;
-      btn.addEventListener('click', () => this.applySpotlight(partId));
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.applySpotlight(partId);
+      });
       return btn;
     };
 
@@ -449,6 +448,7 @@ class SingphonyApp {
     }
     this.renderSpotlight();
     this.renderParts();
+    this.engine.emitProgress(this.engine.getCurrentBeat());
   }
 
   renderChordSourceHint() {
@@ -695,7 +695,15 @@ class SingphonyApp {
     this.el.partsList.appendChild(frag);
   }
 
-  renderProgress({ isCountIn, measure, beatInMeasure, activeChord, vocalNote, lyric }) {
+  formatGuideNote(noteObj, transpose) {
+    if (!noteObj) return { note: '—', solfege: '' };
+    const actualMidi = noteObj.midi + transpose;
+    const tonicPc = (keyFifthsToRootPc(this.score.keyFifths, this.score.keyMode) + transpose + 120) % 12;
+    const deg = ((actualMidi % 12) - tonicPc + 12) % 12;
+    return { note: formatMidiNote(actualMidi), solfege: SOLFEGE_MOVABLE[deg] };
+  }
+
+  renderProgress({ isCountIn, measure, beatInMeasure, activeChord, vocalNote, nextVocalNote, lyric }) {
     if (!measure) return;
 
     this.el.currentMeasureLabel.textContent = `M${measure.number}`;
@@ -723,16 +731,15 @@ class SingphonyApp {
     if (isCountIn) {
       this.el.guideNote.textContent = `預備 ${beatInMeasure}`;
       this.el.guideSolfege.textContent = '';
-    } else if (vocalNote) {
-      const actualMidi = vocalNote.midi + t;
-      const tonicPc = (keyFifthsToRootPc(this.score.keyFifths, this.score.keyMode) + t + 120) % 12;
-      const deg = ((actualMidi % 12) - tonicPc + 12) % 12;
-      this.el.guideNote.textContent = formatMidiNote(actualMidi);
-      this.el.guideSolfege.textContent = SOLFEGE_MOVABLE[deg];
     } else {
-      this.el.guideNote.textContent = '—';
-      this.el.guideSolfege.textContent = '';
+      const cur = this.formatGuideNote(vocalNote, t);
+      this.el.guideNote.textContent = cur.note;
+      this.el.guideSolfege.textContent = cur.solfege;
     }
+
+    const nxt = this.formatGuideNote(nextVocalNote, t);
+    this.el.guideNextNote.textContent = nxt.note;
+    this.el.guideNextSolfege.textContent = nxt.solfege;
 
     this.el.guideChord.textContent = formatTransposedChord(activeChord || measure.chord, t, preferFlat);
 

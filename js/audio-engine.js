@@ -498,12 +498,15 @@ export class AudioEngine {
           Math.min(this.activeCountInBeats, this.activeCountInBeats - Math.floor(remainingSec / secPerBeat))
         );
         const m = this.findMeasureAtBeat(this.anchorBeat);
+        const { nextNote } = this.findGuideNotes(this.anchorBeat, true);
         this.onProgress?.({
           isCountIn: true,
           beat: this.anchorBeat,
           measure: m,
           beatInMeasure: countBeat,
+          activeChord: m?.chord || null,
           vocalNote: null,
+          nextVocalNote: nextNote,
           lyric: '',
         });
       } else {
@@ -521,12 +524,16 @@ export class AudioEngine {
         ? this.score.measures[this.loopStartMeasure]
         : this.score.measures[0];
       const countBeat = Math.max(1, (m?.beats || 4) + Math.floor(beat) + 1);
+      const startBeat = m?.startBeat || 0;
+      const { nextNote } = this.findGuideNotes(startBeat, true);
       this.onProgress?.({
         isCountIn: true,
         beat,
         measure: m,
         beatInMeasure: countBeat,
+        activeChord: m?.chord || null,
         vocalNote: null,
+        nextVocalNote: nextNote,
         lyric: '',
       });
       return;
@@ -547,21 +554,7 @@ export class AudioEngine {
       }
     }
 
-    // Find active vocal note for singing guide
-    const anySolo = this.score.parts.some((p) => p.solo);
-    let activeNote = null;
-    for (const part of this.score.parts) {
-      const audible = anySolo ? part.solo : !part.muted;
-      if (!audible) continue;
-      if (part.role !== 'vocal' && this.score.parts.some((p) => p.role === 'vocal')) continue;
-      for (const n of part.notes) {
-        if (beat >= n.startBeat - 0.02 && beat < n.startBeat + n.durationBeats) {
-          activeNote = n;
-          break;
-        }
-      }
-      if (activeNote) break;
-    }
+    const { activeNote, nextNote } = this.findGuideNotes(beat, false);
 
     this.onProgress?.({
       isCountIn: false,
@@ -570,7 +563,45 @@ export class AudioEngine {
       beatInMeasure,
       activeChord,
       vocalNote: activeNote,
+      nextVocalNote: nextNote,
       lyric: activeNote?.lyric || '',
     });
+  }
+
+  findGuideNotes(beat, upcomingOnly = false) {
+    if (!this.score) return { activeNote: null, nextNote: null };
+    const anySolo = this.score.parts.some((p) => p.solo);
+    const hasVocalPart = this.score.parts.some((p) => p.role === 'vocal');
+    const candidates = this.score.parts
+      .filter((part) => {
+        const audible = anySolo ? part.solo : (!part.muted && part.volume > 0.01);
+        if (!audible) return false;
+        return !hasVocalPart || part.role === 'vocal';
+      })
+      .sort((a, b) => b.volume - a.volume);
+
+    for (const part of candidates) {
+      if (!upcomingOnly) {
+        for (let i = 0; i < part.notes.length; i++) {
+          const n = part.notes[i];
+          if (beat >= n.startBeat - 0.02 && beat < n.startBeat + n.durationBeats) {
+            let nextNote = null;
+            for (let j = i + 1; j < part.notes.length; j++) {
+              if (part.notes[j].startBeat > n.startBeat + 1e-4) {
+                nextNote = part.notes[j];
+                break;
+              }
+            }
+            return { activeNote: n, nextNote };
+          }
+        }
+      }
+      for (let i = 0; i < part.notes.length; i++) {
+        if (part.notes[i].startBeat >= beat - 0.02) {
+          return { activeNote: null, nextNote: part.notes[i] };
+        }
+      }
+    }
+    return { activeNote: null, nextNote: null };
   }
 }

@@ -215,24 +215,32 @@ html, body {
   color: var(--blue);
 }
 
+.song-drawer-summary {
+  flex-wrap: wrap;
+}
+
+.drawer-title {
+  white-space: nowrap;
+}
+
+.part-spotlight-mid {
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
 .score-meta-row {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 8px 10px;
+  gap: 8px 12px;
 }
 
 .score-heading {
   min-width: 0;
-  flex: 1 1 180px;
-}
-
-.score-title-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 10px;
+  flex: 0 1 auto;
 }
 
 .score-title {
@@ -246,6 +254,57 @@ html, body {
   font-size: 0.74rem;
   color: var(--muted);
   margin-top: 2px;
+}
+
+.center-guides {
+  flex: 1 1 200px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.guide-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.guide-pill-chord {
+  font-size: 1.16rem;
+}
+
+.guide-pill-now {
+  font-size: 1.26rem;
+}
+
+.guide-pill-next {
+  font-size: 0.98rem;
+  color: #93c5fd;
+  opacity: 0.86;
+}
+
+.guide-pill-sub {
+  font-size: 0.78em;
+  font-weight: 700;
+  opacity: 0.88;
+}
+
+.guide-next-arrow {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.score-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 .measure-badge {
@@ -263,34 +322,8 @@ html, body {
   color: var(--muted);
 }
 
-.inline-guides {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  font-size: 0.84rem;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-
-.inline-guide {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-}
-
-.inline-guide-sub {
-  font-size: 0.75rem;
-  font-weight: 700;
-  opacity: 0.88;
-}
-
 .accent-blue { color: var(--blue); }
 .accent-violet { color: var(--violet); }
-
-.part-spotlight-row {
-  padding: 0 2px;
-}
 
 .inline-drawer {
   border-top: 1px solid var(--border);
@@ -312,6 +345,19 @@ html, body {
 
 .inline-drawer-summary::-webkit-details-marker {
   display: none;
+}
+
+.inline-drawer-tip {
+  font-size: 0.72rem;
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.inline-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
 }
 
 .playback-options-row {

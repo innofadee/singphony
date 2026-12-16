@@ -31,10 +31,14 @@
     <!-- Status Banner -->
     <div id="statusBanner" class="status-banner hidden" role="status"></div>
 
-    <!-- 1. Collapsible Song Library Drawer (collapsed by default once loaded) -->
+    <!-- 1. Collapsible Song Library Drawer with Centered Part Selector -->
     <details id="songDrawer" class="card drawer-card">
-      <summary class="drawer-summary">
-        <span>🎶 曲庫選歌</span>
+      <summary class="drawer-summary song-drawer-summary">
+        <span class="drawer-title">🎶 曲庫選歌</span>
+        <div id="partSpotlightCard" class="part-spotlight-mid hidden">
+          <div id="partSpotlightBar" class="spotlight-bar" role="group" aria-label="快速切換主唱聲部"></div>
+          <span id="spotlightHint" class="spotlight-hint hidden">全體均衡</span>
+        </div>
         <span id="drawerCurrentSong" class="pill">選擇歌曲</span>
       </summary>
       <div class="drawer-body">
@@ -42,30 +46,35 @@
       </div>
     </details>
 
-    <!-- 2. Centered Vocal Part Selector (between song library and song title, no extra card bubble) -->
-    <div id="partSpotlightCard" class="part-spotlight-row hidden">
-      <div id="partSpotlightBar" class="spotlight-bar" role="group" aria-label="快速切換主唱聲部"></div>
-      <span id="spotlightHint" class="spotlight-hint hidden">全體均衡</span>
-    </div>
-
-    <!-- 3. Hero: Compact Song Header + Beat Dots + Playback Controls -->
+    <!-- 2. Hero: Song Title (left) | Chord · Singing · Next (center) | Beat Dots + Bar (right) -->
     <section class="card hero-card">
       <div class="score-meta-row">
         <div class="score-heading">
-          <div class="score-title-line">
-            <h1 id="scoreTitle" class="score-title">載入中…</h1>
-            <div class="inline-guides" aria-label="即時音高與和弦">
-              <span class="inline-guide accent-blue" title="人聲導唱音高"><span id="guideNote">—</span><span id="guideSolfege" class="inline-guide-sub"></span></span>
-              <span class="inline-guide accent-violet" title="當前和弦與調性"><span id="guideChord">—</span><span id="guideKey" class="inline-guide-sub">C調</span></span>
-            </div>
-          </div>
+          <h1 id="scoreTitle" class="score-title">載入中…</h1>
           <div id="scoreSubtitle" class="score-subtitle">Singphony 練唱播放器</div>
         </div>
-        <div id="beatDots" class="beat-dots" aria-label="節拍指示"></div>
-        <div class="measure-badge">
-          <span id="currentMeasureLabel">M1</span>
-          <span class="muted">/</span>
-          <span id="totalMeasuresLabel">1</span>
+        <div class="center-guides" aria-label="和弦、目前唱音與下一音">
+          <span class="guide-pill guide-pill-chord accent-violet" title="當前和弦與調性">
+            <span id="guideChord">—</span>
+            <span id="guideKey" class="guide-pill-sub">C調</span>
+          </span>
+          <span class="guide-pill guide-pill-now accent-blue" title="目前演唱音高與唱名">
+            <span id="guideNote">—</span>
+            <span id="guideSolfege" class="guide-pill-sub"></span>
+          </span>
+          <span class="guide-pill guide-pill-next" title="即將進入的下一個音">
+            <span class="guide-next-arrow">→</span>
+            <span id="guideNextNote">—</span>
+            <span id="guideNextSolfege" class="guide-pill-sub"></span>
+          </span>
+        </div>
+        <div class="score-right">
+          <div id="beatDots" class="beat-dots" aria-label="節拍指示"></div>
+          <div class="measure-badge">
+            <span id="currentMeasureLabel">M1</span>
+            <span class="muted">/</span>
+            <span id="totalMeasuresLabel">1</span>
+          </div>
         </div>
       </div>
 
@@ -112,46 +121,53 @@
       </details>
     </section>
 
-    <!-- 4. Collapsible A-B Measure Loop & Visual Cues Grid -->
-    <details id="loopDrawer" class="card drawer-card">
-      <summary class="drawer-summary">
-        <span>🔁 段落循環 (A-B)</span>
+    <!-- 3. A-B Measure Grid (always visible) + Collapsible A-B Loop Settings -->
+    <section class="card loop-card">
+      <div class="card-head">
+        <h2>🔁 段落循環 (A-B)</h2>
         <div class="head-actions">
           <span id="loopRangeBadge" class="pill">全曲</span>
           <button id="loopToggleBtn" class="toggle-chip loop-head-toggle" type="button" aria-pressed="false">
             循環：關
           </button>
         </div>
-      </summary>
-      <div class="drawer-body">
-        <div class="loop-inputs">
-          <label class="loop-field">
-            <span>起點小節 (A)</span>
-            <input id="loopStartInput" type="number" min="1" value="1" />
-          </label>
-          <label class="loop-field">
-            <span>終點小節 (B)</span>
-            <input id="loopEndInput" type="number" min="1" value="4" />
-          </label>
-        </div>
-
-        <div class="loop-quick-actions">
-          <button id="setHereABtn" class="chip-small" type="button">設目前為 A</button>
-          <button id="setHereBBtn" class="chip-small" type="button">設目前為 B</button>
-          <button id="pickLoopBtn" class="chip-small" type="button">點兩格設 A-B</button>
-          <button id="clearLoopBtn" class="link-btn" type="button">重設全曲</button>
-        </div>
-
-        <div id="cueJumpWrap" class="cue-jump-wrap hidden">
-          <span class="cue-jump-label">快速進唱 / 段落：</span>
-          <div id="cueJumpBar" class="cue-jump-bar" role="group" aria-label="快速跳轉進唱小節"></div>
-        </div>
-
-        <p class="hint-text hidden" id="loopHint"></p>
-
-        <div id="measureGrid" class="measure-grid" aria-label="小節時間軸"></div>
       </div>
-    </details>
+
+      <details id="loopSettingsDrawer" class="inline-drawer">
+        <summary class="inline-drawer-summary">
+          <span>⚙️ 設定 A-B 起終點</span>
+          <span class="inline-drawer-tip">展開輸入小節 / 快速設 A・B</span>
+        </summary>
+        <div class="inline-drawer-body">
+          <div class="loop-inputs">
+            <label class="loop-field">
+              <span>起點小節 (A)</span>
+              <input id="loopStartInput" type="number" min="1" value="1" />
+            </label>
+            <label class="loop-field">
+              <span>終點小節 (B)</span>
+              <input id="loopEndInput" type="number" min="1" value="4" />
+            </label>
+          </div>
+
+          <div class="loop-quick-actions">
+            <button id="setHereABtn" class="chip-small" type="button">設目前為 A</button>
+            <button id="setHereBBtn" class="chip-small" type="button">設目前為 B</button>
+            <button id="pickLoopBtn" class="chip-small" type="button">點兩格設 A-B</button>
+            <button id="clearLoopBtn" class="link-btn" type="button">重設全曲</button>
+          </div>
+
+          <p class="hint-text hidden" id="loopHint"></p>
+        </div>
+      </details>
+
+      <div id="cueJumpWrap" class="cue-jump-wrap hidden">
+        <span class="cue-jump-label">快速進唱 / 段落：</span>
+        <div id="cueJumpBar" class="cue-jump-bar" role="group" aria-label="快速跳轉進唱小節"></div>
+      </div>
+
+      <div id="measureGrid" class="measure-grid" aria-label="小節時間軸"></div>
+    </section>
 
     <!-- 5. Collapsible Advanced Settings -->
     <details id="advancedDrawer" class="card drawer-card">
