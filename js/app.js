@@ -1,6 +1,5 @@
 import { AudioEngine } from './audio-engine.js';
 import { inferChordsForScore, keyFifthsToRootPc, pcToName } from './chord-engine.js';
-import { DEMO_MELODY_XML, DEMO_SATB_XML } from './demo-scores.js';
 import { parseMusicXML } from './musicxml-parser.js';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
@@ -26,14 +25,13 @@ class SingphonyApp {
     this.keyInfo = null;
     this.pickLoopStep = 0; // 0 = off, 1 = picking A, 2 = picking B
     this.lastActiveMeasureIdx = -1;
-    this.activeSongId = 'demo-melody';
+    this.activeSongId = null;
     this.spotlightPartId = null;
     this.publicSongs = [];
 
     this.el = {
       songDrawer: document.getElementById('songDrawer'),
       drawerCurrentSong: document.getElementById('drawerCurrentSong'),
-      demoSelect: document.getElementById('demoSelect'),
       statusBanner: document.getElementById('statusBanner'),
       publicSongList: document.getElementById('publicSongList'),
 
@@ -75,6 +73,8 @@ class SingphonyApp {
       clearLoopBtn: document.getElementById('clearLoopBtn'),
       loopStartInput: document.getElementById('loopStartInput'),
       loopEndInput: document.getElementById('loopEndInput'),
+      cueJumpWrap: document.getElementById('cueJumpWrap'),
+      cueJumpBar: document.getElementById('cueJumpBar'),
       loopHint: document.getElementById('loopHint'),
       measureGrid: document.getElementById('measureGrid'),
 
@@ -90,7 +90,6 @@ class SingphonyApp {
 
     this.bindEvents();
     this.registerServiceWorker();
-    this.loadScore(parseMusicXML(DEMO_MELODY_XML));
     this.loadPublicLibrary();
   }
 
@@ -117,20 +116,6 @@ class SingphonyApp {
     };
 
     this.engine.onProgress = (info) => this.renderProgress(info);
-
-    this.el.demoSelect.addEventListener('change', (e) => {
-      if (!e.target.value) return;
-      try {
-        const xml = e.target.value === 'satb' ? DEMO_SATB_XML : DEMO_MELODY_XML;
-        this.activeSongId = e.target.value === 'satb' ? 'demo-satb' : 'demo-melody';
-        this.loadScore(parseMusicXML(xml));
-        this.renderPublicLibrary();
-        this.el.songDrawer.open = false;
-        this.showStatus('已切換示範樂譜');
-      } catch (err) {
-        this.showStatus(err.message, true);
-      }
-    });
 
     this.el.playBtn.addEventListener('click', () => this.engine.play());
     this.el.stopBtn.addEventListener('click', () => this.engine.stop());
@@ -226,6 +211,12 @@ class SingphonyApp {
       this.publicSongs = [];
     }
     this.renderPublicLibrary();
+    if (this.publicSongs.length > 0 && !this.score) {
+      await this.openLibrarySong(this.publicSongs[0], false);
+    } else if (this.publicSongs.length === 0) {
+      this.el.scoreTitle.textContent = '尚未有歌曲';
+      this.el.scoreSubtitle.textContent = '請先於本機匯入樂譜並推上曲庫';
+    }
   }
 
   renderPublicLibrary() {
@@ -233,7 +224,7 @@ class SingphonyApp {
     if (this.publicSongs.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'hint-text';
-      empty.textContent = '目前曲庫尚未加入歌曲，請先使用右上角「內建示範樂譜」。';
+      empty.textContent = '目前曲庫尚未加入歌曲，請先使用本機 Yazi (E s) 匯入並推上曲庫。';
       frag.appendChild(empty);
     } else {
       this.publicSongs.forEach((song) => {
@@ -242,7 +233,7 @@ class SingphonyApp {
         row.innerHTML = `<div class="song-info"><div class="song-name"></div><div class="song-meta"></div></div><div class="song-actions"><button type="button" class="mini-btn role-vocal">▶ 練唱</button></div>`;
         row.querySelector('.song-name').textContent = song.title;
         row.querySelector('.song-meta').textContent = song.subtitle || `${song.measuresCount || '?'} 小節`;
-        row.querySelector('button').addEventListener('click', () => this.openLibrarySong(song));
+        row.querySelector('button').addEventListener('click', () => this.openLibrarySong(song, true));
         frag.appendChild(row);
       });
     }
@@ -250,19 +241,20 @@ class SingphonyApp {
     this.el.publicSongList.appendChild(frag);
   }
 
-  async openLibrarySong(song) {
+  async openLibrarySong(song, collapseDrawer = true) {
     try {
       const res = await fetch(`./${song.file}?t=${Date.now()}`);
       if (!res.ok) throw new Error(`讀取歌曲失敗（HTTP ${res.status}）`);
       const xmlText = await res.text();
       this.activeSongId = song.id;
-      this.el.demoSelect.value = '';
       const parsed = parseMusicXML(xmlText, song.title);
       if (song.defaultBpm) parsed.defaultBpm = song.defaultBpm;
       this.loadScore(parsed);
       this.renderPublicLibrary();
-      this.el.songDrawer.open = false;
-      this.showStatus(`已載入「${parsed.title}」`);
+      if (collapseDrawer) {
+        this.el.songDrawer.open = false;
+        this.showStatus(`已載入「${parsed.title}」`);
+      }
     } catch (err) {
       this.showStatus(err.message || '載入歌曲失敗', true);
     }
@@ -292,6 +284,7 @@ class SingphonyApp {
     this.updatePickLoopUI();
     this.renderSpotlight();
     this.renderParts();
+    this.renderCueJumpBar();
     this.renderMeasureGrid();
     this.renderChordSourceHint();
     this.renderProgress({
@@ -456,6 +449,42 @@ class SingphonyApp {
     } else {
       this.el.chordSourceHint.textContent = `偵測調性：${keyName} · 已自動依旋律音高與拍點推算簡易和弦進行（${autoChordCount} 小節）。`;
     }
+  }
+
+  renderCueJumpBar() {
+    if (!this.score) return;
+    const cues = this.score.measures
+      .map((m, idx) => ({ m, idx }))
+      .filter(({ m }) => m.section || m.vocalStartPhrase);
+
+    if (cues.length === 0) {
+      this.el.cueJumpWrap.classList.add('hidden');
+      this.el.cueJumpBar.innerHTML = '';
+      return;
+    }
+
+    this.el.cueJumpWrap.classList.remove('hidden');
+    const frag = document.createDocumentFragment();
+    cues.forEach(({ m, idx }) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `cue-jump-btn${idx === this.lastActiveMeasureIdx ? ' active' : ''}`;
+      btn.dataset.index = String(idx);
+      const label = m.section
+        ? `M${m.number} ${m.section}`
+        : m.lyricSnippet
+        ? `🎤 M${m.number} ${m.lyricSnippet}`
+        : `🎤 M${m.number} 進唱`;
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        this.handleMeasureClick(idx);
+        const targetCell = this.el.measureGrid.querySelector(`.measure-cell[data-index="${idx}"]`);
+        targetCell?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+      frag.appendChild(btn);
+    });
+    this.el.cueJumpBar.innerHTML = '';
+    this.el.cueJumpBar.appendChild(frag);
   }
 
   renderMeasureGrid() {

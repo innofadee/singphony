@@ -42,14 +42,6 @@
       </summary>
       <div class="drawer-body">
         <div id="publicSongList" class="song-list"></div>
-        <div class="demo-row">
-          <span class="control-label">內建示範樂譜</span>
-          <select id="demoSelect" class="select-chip" aria-label="內建示範樂譜">
-            <option value="">— 選擇示範 —</option>
-            <option value="melody">示範：單旋律練唱</option>
-            <option value="satb">示範：SATB 四部合唱</option>
-          </select>
-        </div>
       </div>
     </details>
 
@@ -137,11 +129,27 @@
         <span id="loopRangeBadge" class="pill">全曲</span>
       </div>
 
+      <div class="loop-inputs">
+        <label class="loop-field">
+          <span>起點小節 (A)</span>
+          <input id="loopStartInput" type="number" min="1" value="1" />
+        </label>
+        <label class="loop-field">
+          <span>終點小節 (B)</span>
+          <input id="loopEndInput" type="number" min="1" value="4" />
+        </label>
+      </div>
+
       <div class="loop-quick-actions">
         <button id="setHereABtn" class="chip-small" type="button">設目前為 A</button>
         <button id="setHereBBtn" class="chip-small" type="button">設目前為 B</button>
         <button id="pickLoopBtn" class="chip-small" type="button">點兩格設 A-B</button>
         <button id="clearLoopBtn" class="link-btn" type="button">重設全曲</button>
+      </div>
+
+      <div id="cueJumpWrap" class="cue-jump-wrap hidden">
+        <span class="cue-jump-label">快速進唱 / 段落：</span>
+        <div id="cueJumpBar" class="cue-jump-bar" role="group" aria-label="快速跳轉進唱小節"></div>
       </div>
 
       <p class="hint-text" id="loopHint">點擊小節直接跳轉播放；帶有「🎤 進唱」表示人聲剛從休止進入，淡色格為前奏或休止。</p>
@@ -186,23 +194,6 @@
               <input id="transposeSlider" type="range" min="-6" max="6" step="1" value="0" />
               <button class="step-btn" data-transpose-delta="1" type="button">+1</button>
             </div>
-          </div>
-        </div>
-
-        <!-- Exact A-B Measure Numbers -->
-        <div class="sub-section">
-          <div class="card-head">
-            <h3>手動指定循環小節編號</h3>
-          </div>
-          <div class="loop-inputs">
-            <label class="loop-field">
-              <span>起點小節 (A)</span>
-              <input id="loopStartInput" type="number" min="1" value="1" />
-            </label>
-            <label class="loop-field">
-              <span>終點小節 (B)</span>
-              <input id="loopEndInput" type="number" min="1" value="4" />
-            </label>
           </div>
         </div>
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'singphony-cache-v9';
+const CACHE_NAME = 'singphony-cache-v10';
 const ASSETS = [
   './',
   './index.html',
@@ -8,9 +8,6 @@ const ASSETS = [
   './js/app.js',
   './js/audio-engine.js',
   './js/chord-engine.js',
-  './js/demo-scores.js',
-  './js/midi-export.js',
-  './js/midi-parser.js',
   './js/musicxml-parser.js',
 ];
 
