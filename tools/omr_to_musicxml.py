@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
 Singphony OMR Enhancement Pipeline:
-1. Renders PDF (if needed) at 300 DPI via pdftoppm.
+1. Renders PDF pages at 300 DPI (or accepts image files).
 2. Removes isolated photocopy speckle noise (area <= 9 px) & normalizes contrast.
-3. Runs `homr` with `--write-staff-positions` to produce base MusicXML + staff boxes.
+3. Runs `homr` per page with `--write-staff-positions`.
 4. Uses RapidOCR on cropped strips above each staff to extract printed chord symbols & tempo.
-5. Maps chords to measures/beats via vertical barline detection and injects <harmony> & <sound tempo>.
+5. Emits visual clarification items (cropped image snippets + candidate chords) for low-confidence/ambiguous spots.
 """
 
 import argparse
-import os
+import base64
 import re
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -23,6 +24,7 @@ from rapidocr import RapidOCR
 CHORD_RE = re.compile(
     r'^([A-G])([#b]?)(maj7|maj|min|m7b5|m7|m|dim7|dim|aug|sus4|sus2|add9|7|6|9|5)?(?:/([A-G])([#b]?))?$'
 )
+AMBIGUOUS_TOKEN_RE = re.compile(r'^[A-Za-z0-9#b♭♯/]{1,6}$')
 
 KIND_MAP = {
     '': 'major',
@@ -83,38 +85,114 @@ def load_staffs(txt_path: Path, img_h: int, img_w: int):
 
 def detect_barlines(gray: np.ndarray, box: tuple[int, int, int, int], expected_count: int | None = None) -> list[int]:
     x1, y1, x2, y2 = box
-    margin = max(2, int((y2 - y1) * 0.08))
-    roi = gray[y1 + margin : max(y1 + margin + 5, y2 - margin), x1:x2]
+    roi = gray[y1:y2, x1:x2]
     _, inv = cv2.threshold(roi, 185, 255, cv2.THRESH_BINARY_INV)
-    col_ratio = inv.mean(axis=0) / 255.0
-    min_bar_x = x1 + int(0.05 * (x2 - x1))
+    bh, bw = inv.shape
+    min_x = int(0.05 * bw)
 
-    best_bars = None
-    for thr in (0.90, 0.84, 0.76, 0.68):
-        cols = np.where(col_ratio >= thr)[0]
-        bars = []
-        for c in cols:
-            gx = int(x1 + c)
-            if gx <= min_bar_x:
-                continue
-            if not bars or gx - bars[-1] > 45:
-                bars.append(gx)
-        if not bars or (x2 - bars[-1]) > int(0.04 * (x2 - x1)):
-            bars.append(x2)
-        if expected_count is not None and len(bars) == expected_count:
-            return bars
-        if best_bars is None or (
-            expected_count is not None and abs(len(bars) - expected_count) < abs(len(best_bars) - expected_count)
-        ):
-            best_bars = bars
-    return best_bars or [x2]
+    raw_cands = []
+    for cx in range(min_x, bw - 8):
+        wx1, wx2 = max(0, cx - 30), min(bw, cx + 30)
+        local_rows = np.where((inv[:, wx1:wx2].mean(axis=1) / 255.0) >= 0.48)[0]
+        if len(local_rows) < 2:
+            continue
+        ly1, ly2 = int(local_rows[0]), int(local_rows[-1])
+        if ly2 - ly1 < 32:
+            continue
+        fill = inv[ly1 : ly2 + 1, cx].mean() / 255.0
+        if fill < 0.86:
+            continue
+        above = inv[max(0, ly1 - 8) : max(0, ly1 - 2), cx].mean() / 255.0 if ly1 >= 8 else 0.0
+        below = inv[min(bh, ly2 + 3) : min(bh, ly2 + 9), cx].mean() / 255.0 if ly2 + 9 <= bh else 0.0
+        if above >= 0.30 or below >= 0.30:
+            continue
+        inner_y1, inner_y2 = ly1 + 3, max(ly1 + 5, ly2 - 2)
+        lg = inv[inner_y1:inner_y2, max(0, cx - 10) : max(1, cx - 3)].mean() / 255.0
+        rg = inv[inner_y1:inner_y2, min(bw - 1, cx + 4) : min(bw, cx + 11)].mean() / 255.0
+        if lg < 0.25 and rg < 0.25:
+            gx = x1 + cx
+            score = fill - (lg + rg)
+            if not raw_cands or gx - raw_cands[-1][0] > 45:
+                raw_cands.append((gx, score))
+            elif score > raw_cands[-1][1]:
+                raw_cands[-1] = (gx, score)
+
+    # Remove final end-of-staff barline if within 4% of x2, then re-append x2 cleanly
+    internal = [(gx, sc) for gx, sc in raw_cands if gx < x2 - int(0.04 * bw)]
+    if expected_count is not None and expected_count > 1:
+        need = expected_count - 1
+        if len(internal) > need:
+            # Keep the cleanest `need` barlines separated by >= 110px (or >= 45px for pickup at start)
+            selected = []
+            for gx, sc in sorted(internal, key=lambda item: item[1], reverse=True):
+                if all(abs(gx - sx) >= 110 for sx in selected):
+                    selected.append(gx)
+                    if len(selected) == need:
+                        break
+            internal_xs = sorted(selected)
+        else:
+            internal_xs = [gx for gx, _ in internal]
+    else:
+        internal_xs = [gx for gx, _ in internal]
+
+    return internal_xs + [x2]
+
+
+def suggest_chord_candidates(raw_txt: str, valid_match: re.Match | None) -> list[str]:
+    candidates = []
+    if valid_match:
+        candidates.append(raw_txt)
+    swaps = {
+        '96': ['Bb', 'B', 'G6'],
+        'B6': ['Bb', 'B', 'B7'],
+        '8b': ['Bb', 'B'],
+        '8': ['B', 'Bb'],
+        '67': ['G7', 'C7'],
+        '6': ['G', 'G7'],
+        'C6': ['C', 'Cm', 'C/G'],
+        'F6': ['F', 'Fm', 'F/C'],
+    }
+    if raw_txt in swaps:
+        candidates.extend(swaps[raw_txt])
+
+    if not valid_match:
+        guess = (
+            raw_txt.replace('9', 'B')
+            .replace('6', 'b')
+            .replace('8', 'B')
+            .replace('0', 'D')
+        )
+        if CHORD_RE.match(guess):
+            candidates.append(guess)
+        if len(raw_txt) >= 1 and raw_txt[0] in 'ABCDEFG':
+            base = raw_txt[0]
+            candidates.extend([base, base + 'm', base + '7', base + 'b'])
+
+    seen = []
+    for c in candidates:
+        if CHORD_RE.match(c) and c not in seen:
+            seen.append(c)
+    return seen[:4]
+
+
+def crop_to_data_url(img: np.ndarray, x1: int, y1: int, x2: int, y2: int) -> str:
+    h, w = img.shape[:2]
+    cx1, cy1 = max(0, x1), max(0, y1)
+    cx2, cy2 = min(w, x2), min(h, y2)
+    crop = img[cy1:cy2, cx1:cx2]
+    if crop.shape[1] > 420:
+        scale = 420.0 / crop.shape[1]
+        crop = cv2.resize(crop, (420, max(40, int(crop.shape[0] * scale))), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode('.png', crop)
+    if not ok:
+        return ''
+    return 'data:image/png;base64,' + base64.b64encode(buf.tobytes()).decode('ascii')
 
 
 def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs):
     h, w = img.shape[:2]
     tempo = None
 
-    # Check top header region for tempo like "= 66"
     top_strip = img[0 : int(h * 0.25), 0:w]
     res_top = ocr(top_strip)
     if res_top and res_top.txts:
@@ -127,6 +205,7 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs):
                     break
 
     staff_chords = []
+    staff_suspects = []
     for (x1, y1, x2, y2) in staffs:
         sh = max(40, y2 - y1)
         band_y1 = max(0, int(y1 - 1.5 * sh))
@@ -138,20 +217,53 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs):
         )
         res = ocr(strip_pad)
         chords = []
+        suspects = []
         if res and res.txts:
             for box, txt, score in zip(res.boxes, res.txts, res.scores):
                 raw = txt.strip().replace('♭', 'b').replace('♯', '#')
                 if raw.startswith('(') and raw.endswith(')'):
                     continue
+                if re.fullmatch(r'\d+', raw) and int(raw) not in (96, 67, 6, 8):
+                    continue
                 cleaned = re.sub(r'^\d+\s*', '', raw).replace(' ', '')
-                m = CHORD_RE.match(cleaned)
-                if m and score > 0.45:
-                    cx = sum(pt[0] for pt in box) / 4.0 - 20 + pad_x1
-                    chords.append((float(cx), m))
-        chords.sort(key=lambda c: c[0])
-        staff_chords.append(chords)
+                if not cleaned or len(cleaned) > 6:
+                    continue
+                if re.match(r'^(intro|verse|chorus|coda|outro|bridge|pre|vcis)', cleaned.lower()):
+                    continue
 
-    return tempo, staff_chords
+                cx = sum(pt[0] for pt in box) / 4.0 - 20 + pad_x1
+                bx1 = int(min(pt[0] for pt in box) - 20 + pad_x1)
+                bx2 = int(max(pt[0] for pt in box) - 20 + pad_x1)
+
+                m = CHORD_RE.match(cleaned)
+                if m and score >= 0.72:
+                    chords.append((float(cx), m))
+                elif (m and score < 0.72) or (not m and AMBIGUOUS_TOKEN_RE.match(cleaned)):
+                    cands = suggest_chord_candidates(cleaned, m)
+                    if cands:
+                        snip_url = crop_to_data_url(
+                            img,
+                            bx1 - 95,
+                            band_y1,
+                            bx2 + 125,
+                            min(h, y2 + int(0.45 * sh)),
+                        )
+                        suspects.append({
+                            'cx': float(cx),
+                            'ocrText': cleaned,
+                            'confidence': round(float(score), 2),
+                            'candidates': cands,
+                            'imageDataUrl': snip_url,
+                        })
+                        if m and score >= 0.45:
+                            chords.append((float(cx), m))
+
+        chords.sort(key=lambda c: c[0])
+        suspects.sort(key=lambda s: s['cx'])
+        staff_chords.append(chords)
+        staff_suspects.append(suspects)
+
+    return tempo, staff_chords, staff_suspects
 
 
 def build_harmony_element(match: re.Match, offset_divs: int) -> ET.Element:
@@ -181,13 +293,13 @@ def build_harmony_element(match: re.Match, offset_divs: int) -> ET.Element:
 def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_path: Path):
     tree = ET.parse(xml_path)
     root = tree.getroot()
-    part = root.find('.//part')
-    if part is None:
+    parts = root.findall('.//part')
+    if not parts:
         tree.write(out_path, encoding='utf-8', xml_declaration=True)
-        return
+        return None, []
 
+    part = parts[0]
     measures = part.findall('measure')
-    # Determine exact page-start measure indices from per-page MusicXML counts
     page_starts = set()
     if len(page_measure_counts) > 1 and sum(page_measure_counts) == len(measures):
         acc = 0
@@ -195,7 +307,6 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
             acc += cnt
             page_starts.add(acc)
 
-    # Group measures into visual systems using <print new-system="yes"/> or page boundaries
     systems = []
     current_sys = []
     for idx, m in enumerate(measures):
@@ -211,112 +322,171 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
     if current_sys:
         systems.append(current_sys)
 
-    # Flatten staffs across pages
     all_staff_data = []
     detected_tempo = None
-    for tempo, gray, staffs, chords_list in page_infos:
+    for tempo, gray, staffs, chords_list, suspects_list in page_infos:
         if detected_tempo is None and tempo is not None:
             detected_tempo = tempo
-        for box, chords in zip(staffs, chords_list):
-            all_staff_data.append((gray, box, chords))
+        for box, chords, suspects in zip(staffs, chords_list, suspects_list):
+            all_staff_data.append((gray, box, chords, suspects))
 
-    # Inject tempo in M1
     if detected_tempo and measures:
         sound = ET.Element('sound', tempo=str(detected_tempo))
         measures[0].insert(0, sound)
 
-    # Track divisions and beats per measure
-    divisions = 4
-    beats = 4
-    sys_cursor = 0
-    for sys_measures in systems:
-        if sys_cursor >= len(all_staff_data):
-            break
-        gray, box, chords = all_staff_data[sys_cursor]
-        sys_cursor += 1
-        x1, _, x2, _ = box
-        n_m = len(sys_measures)
-        bars = detect_barlines(gray, box, expected_count=n_m)
+    clarifications = []
+    empty_chord_measures = []
+    chorded_measures = 0
+    if len(parts) == 1:
+        divisions = 4
+        beats = 4
+        sys_cursor = 0
+        global_m_idx = 0
+        for sys_measures in systems:
+            if sys_cursor >= len(all_staff_data):
+                break
+            gray, box, chords, suspects = all_staff_data[sys_cursor]
+            sys_cursor += 1
+            x1, _, x2, _ = box
+            n_m = len(sys_measures)
+            bars = detect_barlines(gray, box, expected_count=n_m)
 
-        # Build measure X intervals [left_x, right_x] weighted by measure duration if barlines mismatch
-        start_x = x1 + int(0.06 * (x2 - x1))
-        if len(bars) == n_m:
-            edges = [start_x] + bars
-        else:
-            weights = []
-            for m_el in sys_measures:
-                dur_sum = sum(
-                    float(n.findtext('duration') or '0')
-                    for n in m_el.findall('note')
-                    if n.find('chord') is None
-                )
-                weights.append(max(0.25, dur_sum))
-            total_w = sum(weights) or 1.0
-            edges = [start_x]
-            acc_w = 0.0
-            for w_val in weights:
-                acc_w += w_val
-                edges.append(int(start_x + (x2 - start_x) * (acc_w / total_w)))
+            start_x = x1 + int(0.06 * (x2 - x1))
+            if len(bars) == n_m:
+                edges = [start_x] + bars
+            else:
+                weights = []
+                for m_el in sys_measures:
+                    dur_sum = sum(
+                        float(n.findtext('duration') or '0')
+                        for n in m_el.findall('note')
+                        if n.find('chord') is None
+                    )
+                    weights.append(max(0.25, dur_sum))
+                total_w = sum(weights) or 1.0
+                edges = [start_x]
+                acc_w = 0.0
+                for w_val in weights:
+                    acc_w += w_val
+                    edges.append(int(start_x + (x2 - start_x) * (acc_w / total_w)))
 
-        for m_idx, m_el in enumerate(sys_measures):
-            div_el = m_el.find('attributes/divisions')
-            if div_el is not None and div_el.text:
-                divisions = max(1, int(float(div_el.text)))
-            beats_el = m_el.find('attributes/time/beats')
-            if beats_el is not None and beats_el.text:
-                beats = max(1, int(beats_el.text))
+            for m_idx, m_el in enumerate(sys_measures):
+                div_el = m_el.find('attributes/divisions')
+                if div_el is not None and div_el.text:
+                    divisions = max(1, int(float(div_el.text)))
+                beats_el = m_el.find('attributes/time/beats')
+                if beats_el is not None and beats_el.text:
+                    beats = max(1, int(beats_el.text))
 
-            mx1, mx2 = edges[m_idx], edges[m_idx + 1]
-            # Pick chords falling in this measure's X span
-            left_tol = 45 if m_idx == 0 else 22
-            m_chords = [
-                (cx, match)
-                for (cx, match) in chords
-                if (mx1 - left_tol) <= cx < (mx2 - 18)
-            ]
-            # Remove matched chords so they don't match twice
-            chords = [c for c in chords if c not in m_chords]
+                mx1, mx2 = edges[m_idx], edges[m_idx + 1]
+                left_tol = 45 if m_idx == 0 else 22
+                m_chords = [
+                    (cx, match)
+                    for (cx, match) in chords
+                    if (mx1 - left_tol) <= cx < (mx2 - 18)
+                ]
+                chords = [c for c in chords if c not in m_chords]
 
-            insert_pos = 0
-            for child in m_el:
-                if child.tag in ('print', 'attributes', 'sound'):
+                m_suspects = [
+                    s for s in suspects if (mx1 - left_tol) <= s['cx'] < (mx2 - 18)
+                ]
+                suspects = [s for s in suspects if s not in m_suspects]
+
+                insert_pos = 0
+                for child in m_el:
+                    if child.tag in ('print', 'attributes', 'sound'):
+                        insert_pos += 1
+                    else:
+                        break
+
+                for cx, match in m_chords:
+                    frac = max(0.0, min(0.95, (cx - mx1) / max(1.0, mx2 - mx1)))
+                    beat_pos = 0 if frac < 0.28 else round(frac * beats)
+                    if beat_pos >= beats:
+                        beat_pos = max(0, beats - 1)
+                    offset_divs = int(beat_pos * divisions)
+                    harm_el = build_harmony_element(match, offset_divs)
+                    m_el.insert(insert_pos, harm_el)
                     insert_pos += 1
-                else:
-                    break
 
-            for cx, match in m_chords:
-                frac = max(0.0, min(0.95, (cx - mx1) / max(1.0, mx2 - mx1)))
-                beat_pos = 0 if frac < 0.28 else round(frac * beats)
-                if beat_pos >= beats:
-                    beat_pos = max(0, beats - 1)
-                offset_divs = int(beat_pos * divisions)
-                harm_el = build_harmony_element(match, offset_divs)
-                m_el.insert(insert_pos, harm_el)
-                insert_pos += 1
+                for s in m_suspects:
+                    frac = max(0.0, min(0.95, (s['cx'] - mx1) / max(1.0, mx2 - mx1)))
+                    beat_pos = 0 if frac < 0.28 else round(frac * beats)
+                    if beat_pos >= beats:
+                        beat_pos = max(0, beats - 1)
+                    clarifications.append({
+                        'id': f'clarify-{len(clarifications) + 1}',
+                        'kind': 'chord',
+                        'measureIndex': global_m_idx,
+                        'measureNumber': m_el.get('number') or str(global_m_idx + 1),
+                        'beatOffset': beat_pos,
+                        'ocrText': s['ocrText'],
+                        'confidence': s['confidence'],
+                        'candidates': s['candidates'],
+                        'imageDataUrl': s['imageDataUrl'],
+                    })
+
+                if m_chords:
+                    chorded_measures += 1
+                elif not m_suspects and (global_m_idx > 0 or len(m_el.findall('note')) >= 2):
+                    empty_chord_measures.append((global_m_idx, m_el, gray, box, mx1, mx2))
+
+                global_m_idx += 1
+
+        if chorded_measures >= max(3, int(len(measures) * 0.45)) and empty_chord_measures:
+            for m_idx, m_el, gray_img, (bx1, by1, bx2, by2), mx1, mx2 in empty_chord_measures[:8]:
+                sh = max(40, by2 - by1)
+                snip = crop_to_data_url(
+                    gray_img,
+                    mx1 - 25,
+                    max(0, int(by1 - 1.3 * sh)),
+                    mx2 + 25,
+                    min(gray_img.shape[0], int(by2 + 0.35 * sh)),
+                )
+                clarifications.append({
+                    'id': f'clarify-{len(clarifications) + 1}',
+                    'kind': 'chord',
+                    'measureIndex': m_idx,
+                    'measureNumber': m_el.get('number') or str(m_idx + 1),
+                    'beatOffset': 0,
+                    'ocrText': '',
+                    'confidence': 0.0,
+                    'candidates': ['C', 'Dm', 'Em', 'F', 'G', 'Am'],
+                    'imageDataUrl': snip,
+                })
 
     tree.write(out_path, encoding='utf-8', xml_declaration=True)
+    return detected_tempo, clarifications
 
 
-def main():
-    ap = argparse.ArgumentParser(description='Run denoised homr + chord/tempo OCR pipeline')
-    ap.add_argument('input', help='Path to PDF or image')
-    ap.add_argument('-o', '--output', required=True, help='Output .musicxml path')
-    args = ap.parse_args()
-
-    in_path = Path(args.input).resolve()
-    out_path = Path(args.output).resolve()
-    homr_bin = Path(__file__).resolve().parent.parent / '.venv' / 'bin' / 'homr'
+def run_omr_pipeline(
+    input_paths: list[Path],
+    out_xml_path: Path,
+    homr_bin: Path | None = None,
+    ocr: RapidOCR | None = None,
+) -> dict:
+    if homr_bin is None:
+        sibling_homr = Path(sys.executable).resolve().parent / 'homr'
+        homr_bin = sibling_homr if sibling_homr.exists() else (Path(__file__).resolve().parent.parent / '.venv' / 'bin' / 'homr')
+    if ocr is None:
+        ocr = RapidOCR()
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
-        if in_path.suffix.lower() == '.pdf':
-            subprocess.run(
-                ['pdftoppm', '-png', '-r', '300', str(in_path), str(tmp_dir / 'raw')],
-                check=True,
-            )
-            raw_pages = sorted(tmp_dir.glob('raw-*.png'))
-        else:
-            raw_pages = [in_path]
+        raw_pages = []
+        for idx, p in enumerate(input_paths, start=1):
+            if p.suffix.lower() == '.pdf':
+                prefix = tmp_dir / f'raw-{idx:02d}'
+                subprocess.run(
+                    ['pdftoppm', '-png', '-r', '300', str(p), str(prefix)],
+                    check=True,
+                )
+                raw_pages.extend(sorted(tmp_dir.glob(f'raw-{idx:02d}-*.png')))
+            else:
+                raw_pages.append(p)
+
+        if not raw_pages:
+            raise RuntimeError('找不到可辨識的頁面影像')
 
         clean_pages = []
         for idx, p in enumerate(raw_pages, start=1):
@@ -324,51 +494,88 @@ def main():
             clean_scan(p, cp)
             clean_pages.append(cp)
 
-        ocr = RapidOCR()
         page_infos = []
         page_xmls = []
         for idx, cp in enumerate(clean_pages):
-            subprocess.run(
-                [str(homr_bin), str(cp), '--write-staff-positions', *(['--no-title'] if idx > 0 else [])],
-                check=True,
+            proc = subprocess.run(
+                [str(homr_bin), str(cp), '--write-staff-positions', *(['--no-title'] if page_xmls else [])],
+                capture_output=True,
+                text=True,
             )
             page_xml = cp.with_suffix('.musicxml')
-            page_xmls.append(page_xml)
+            if proc.returncode != 0 or not page_xml.exists():
+                continue
+
             img = cv2.imread(str(cp))
             gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
             h, w = gray.shape
             staffs = load_staffs(cp.with_suffix('.txt'), h, w)
-            tempo, chords_list = extract_tempo_and_chords(ocr, img, staffs)
-            page_infos.append((tempo, gray, staffs, chords_list))
+            if not staffs:
+                continue
 
-        # Merge per-page MusicXML cleanly while recording exact page-start measure indices
+            page_xmls.append(page_xml)
+            tempo, chords_list, suspects_list = extract_tempo_and_chords(ocr, img, staffs)
+            page_infos.append((tempo, gray, staffs, chords_list, suspects_list))
+
+        if not page_xmls:
+            raise RuntimeError('樂譜中未偵測到任何五線譜，請確認圖片清晰度或重新拍攝。')
+
         base_tree = ET.parse(page_xmls[0])
         base_root = base_tree.getroot()
-        base_part = base_root.find('.//part')
-        page_measure_counts = [len(base_part.findall('measure')) if base_part is not None else 0]
-        next_num = page_measure_counts[0] + 1
+        base_parts = base_root.findall('.//part')
+        first_count = len(base_parts[0].findall('measure')) if base_parts else 0
+        page_measure_counts = [first_count]
+        next_num = first_count + 1
 
         for extra_xml in page_xmls[1:]:
             ex_tree = ET.parse(extra_xml)
-            ex_part = ex_tree.find('.//part')
-            if ex_part is None or base_part is None:
+            ex_parts = ex_tree.findall('.//part')
+            if not ex_parts or len(ex_parts) != len(base_parts):
                 continue
-            ex_measures = ex_part.findall('measure')
-            page_measure_counts.append(len(ex_measures))
-            for m_idx, m_el in enumerate(ex_measures):
-                m_el.set('number', str(next_num))
-                next_num += 1
-                if m_idx == 0:
-                    if m_el.find('print') is None:
-                        m_el.insert(0, ET.Element('print', {'new-page': 'yes', 'new-system': 'yes'}))
-                    else:
-                        m_el.find('print').set('new-page', 'yes')
-                base_part.append(m_el)
+            ex_count = len(ex_parts[0].findall('measure'))
+            page_measure_counts.append(ex_count)
+            for p_idx, ex_part in enumerate(ex_parts):
+                base_part = base_parts[p_idx]
+                cur_num = next_num
+                for m_idx, m_el in enumerate(ex_part.findall('measure')):
+                    m_el.set('number', str(cur_num))
+                    cur_num += 1
+                    if m_idx == 0:
+                        if m_el.find('print') is None:
+                            m_el.insert(0, ET.Element('print', {'new-page': 'yes', 'new-system': 'yes'}))
+                        else:
+                            m_el.find('print').set('new-page', 'yes')
+                    base_part.append(m_el)
+            next_num += ex_count
 
         merged_xml = tmp_dir / 'merged.musicxml'
         base_tree.write(merged_xml, encoding='utf-8', xml_declaration=True)
-        inject_enhancements(merged_xml, page_infos, page_measure_counts, out_path)
-        print(f'Tuned MusicXML saved to: {out_path}')
+        detected_tempo, clarifications = inject_enhancements(
+            merged_xml, page_infos, page_measure_counts, out_xml_path
+        )
+        title = base_root.findtext('.//work/work-title') or input_paths[0].stem
+        return {
+            'musicxml': out_xml_path.read_text(encoding='utf-8'),
+            'title': title,
+            'tempo': detected_tempo,
+            'pages_processed': len(page_xmls),
+            'clarifications': clarifications,
+        }
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Run denoised homr + chord/tempo OCR pipeline')
+    ap.add_argument('input', nargs='+', help='Path(s) to PDF or image')
+    ap.add_argument('-o', '--output', required=True, help='Output .musicxml path')
+    args = ap.parse_args()
+
+    in_paths = [Path(p).resolve() for p in args.input]
+    out_path = Path(args.output).resolve()
+    result = run_omr_pipeline(in_paths, out_path)
+    print(f"Tuned MusicXML saved to: {out_path}")
+    print(f"Pages: {result['pages_processed']}, Tempo: {result['tempo']}, Clarifications: {len(result['clarifications'])}")
+    for c in result['clarifications']:
+        print(f"  - {c['id']} M{c['measureNumber']}@{c['beatOffset']}: ocr={c['ocrText']!r} ({c['confidence']}) -> {c['candidates']}")
 
 
 if __name__ == '__main__':

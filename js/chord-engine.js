@@ -21,6 +21,23 @@ export function pcToName(pc, preferFlat = false) {
   return preferFlat ? FLAT_NAMES[idx] : SHARP_NAMES[idx];
 }
 
+const NOTE_TO_PC = {
+  C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4,
+  F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9,
+  'A#': 10, Bb: 10, B: 11,
+};
+
+export function parseChordLabel(label) {
+  const clean = (label || '').trim().replace(/♭/g, 'b').replace(/♯/g, '#');
+  const m = clean.match(/^([A-G][#b]?)(maj7|m7b5|m7|m|dim7|dim|aug|sus4|sus2|7|5)?(?:\/([A-G][#b]?))?$/);
+  if (!m) return null;
+  const [, rootStr, quality = '', bassStr] = m;
+  const rootPc = NOTE_TO_PC[rootStr];
+  if (typeof rootPc !== 'number') return null;
+  const bassPc = bassStr ? NOTE_TO_PC[bassStr] : undefined;
+  return { rootPc, quality, bassPc, label: clean };
+}
+
 export function keyFifthsToRootPc(fifths = 0, mode = 'major') {
   const majorRoot = (((fifths * 7) % 12) + 12) % 12;
   return mode === 'minor' ? (majorRoot + 9) % 12 : majorRoot;

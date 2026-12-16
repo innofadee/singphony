@@ -345,11 +345,19 @@ export class AudioEngine {
 
       if (this.chordPattern === 'pulse') {
         const step = 4 / (measure.beatType || 4);
+        if (spanDur <= step * 1.15) {
+          if (spanStart >= fromBeat - 1e-5 && spanStart < toBeat - 1e-5) {
+            const t = this.beatToTime(spanStart);
+            const dur = Math.max(0.12, spanDur * secPerBeat * 0.9);
+            notes.forEach((midi) => this.triggerPianoNote(midi, t, dur, baseGain));
+          }
+          return;
+        }
         for (let off = 0; off < spanDur - 1e-4; off += step) {
           const b = spanStart + off;
           if (b >= fromBeat - 1e-5 && b < toBeat - 1e-5) {
             const t = this.beatToTime(b);
-            const dur = Math.max(0.1, step * secPerBeat * 0.85);
+            const dur = Math.max(0.1, Math.min(step, spanDur - off) * secPerBeat * 0.85);
             if (off < 0.01) {
               notes.forEach((midi) => this.triggerPianoNote(midi, t, dur, baseGain));
             } else {
@@ -360,15 +368,15 @@ export class AudioEngine {
         return;
       }
 
-      // 'arp': gentle broken chord across eighth steps
-      const step = 0.5;
+      // 'arp': gentle broken chord across eighth steps (simplified for rapid <= 1.2 beat chord changes)
+      const step = spanDur <= 1.2 ? Math.max(0.35, spanDur * 0.5) : 0.5;
       let arpIdx = 0;
       for (let off = 0; off < spanDur - 1e-4; off += step) {
         const b = spanStart + off;
         if (b >= fromBeat - 1e-5 && b < toBeat - 1e-5) {
           const t = this.beatToTime(b);
           const midi = notes[arpIdx % notes.length];
-          const dur = Math.max(0.12, step * secPerBeat * 1.4);
+          const dur = Math.max(0.12, Math.min(step * 1.4, spanDur - off) * secPerBeat);
           this.triggerPianoNote(midi, t, dur, baseGain * (arpIdx === 0 ? 1.15 : 0.85));
         }
         arpIdx++;

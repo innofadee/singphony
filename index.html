@@ -25,19 +25,14 @@
       <div class="brand">
         <img class="brand-icon" src="./icons/icon.svg" alt="" width="28" height="28" />
         <div>
-          <div class="brand-title">SINGPHONY <span class="badge">v0.1</span></div>
+          <div class="brand-title">SINGPHONY <span class="badge">v0.2</span></div>
           <div class="brand-sub">Vocal &amp; Score Practice PWA</div>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <select id="demoSelect" class="select-chip" aria-label="內建示範樂譜">
-          <option value="melody">示範：單旋律練唱</option>
-          <option value="satb">示範：SATB 四部合唱</option>
-        </select>
-
         <label class="btn btn-primary" for="fileInput">
-          <span>匯入樂譜</span>
+          <span>匯入本機樂譜</span>
           <input id="fileInput" type="file" accept=".musicxml,.xml,.mid,.midi" hidden />
         </label>
 
@@ -50,7 +45,21 @@
     <!-- Status Banner -->
     <div id="statusBanner" class="status-banner hidden" role="status"></div>
 
-    <!-- Hero: Now Playing & Singing Guide -->
+    <!-- PLAYER VIEW (Song Library + Interactive Singing Player) -->
+    <div id="playerView" class="view-stack">
+      <!-- Song Library Selector -->
+      <section class="card">
+        <div class="card-head">
+          <h2>🎶 曲庫選歌</h2>
+          <select id="demoSelect" class="select-chip" aria-label="內建示範樂譜">
+            <option value="melody">示範：單旋律練唱</option>
+            <option value="satb">示範：SATB 四部合唱</option>
+          </select>
+        </div>
+        <div id="publicSongList" class="song-list"></div>
+      </section>
+
+      <!-- Hero: Now Playing & Singing Guide -->
     <section class="card hero-card">
       <div class="score-meta-row">
         <div>
@@ -208,6 +217,7 @@
       </div>
       <p id="chordSourceHint" class="hint-text"></p>
     </section>
+    </div>
 
     <footer class="footer">
       Singphony · 支援 <code>.musicxml</code> / <code>.xml</code> / <code>.mid</code> 本地離線解析與播放

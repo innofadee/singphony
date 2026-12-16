@@ -28,12 +28,15 @@ class SingphonyApp {
     this.keyInfo = null;
     this.pickLoopStep = 0; // 0 = off, 1 = picking A, 2 = picking B
     this.lastActiveMeasureIdx = -1;
+    this.activeSongId = 'demo-melody';
+    this.publicSongs = [];
 
     this.el = {
       demoSelect: document.getElementById('demoSelect'),
       fileInput: document.getElementById('fileInput'),
       exportMidiBtn: document.getElementById('exportMidiBtn'),
       statusBanner: document.getElementById('statusBanner'),
+      publicSongList: document.getElementById('publicSongList'),
 
       scoreTitle: document.getElementById('scoreTitle'),
       scoreSubtitle: document.getElementById('scoreSubtitle'),
@@ -81,6 +84,7 @@ class SingphonyApp {
     this.bindEvents();
     this.registerServiceWorker();
     this.loadScore(parseMusicXML(DEMO_MELODY_XML));
+    this.loadPublicLibrary();
   }
 
   registerServiceWorker() {
@@ -110,7 +114,9 @@ class SingphonyApp {
     this.el.demoSelect.addEventListener('change', (e) => {
       try {
         const xml = e.target.value === 'satb' ? DEMO_SATB_XML : DEMO_MELODY_XML;
+        this.activeSongId = e.target.value === 'satb' ? 'demo-satb' : 'demo-melody';
         this.loadScore(parseMusicXML(xml));
+        this.renderPublicLibrary();
         this.showStatus('已切換示範樂譜');
       } catch (err) {
         this.showStatus(err.message, true);
@@ -130,7 +136,9 @@ class SingphonyApp {
           const text = await file.text();
           parsed = parseMusicXML(text, name.replace(/\.(musicxml|xml)$/i, ''));
         }
+        this.activeSongId = 'local-import';
         this.loadScore(parsed);
+        this.renderPublicLibrary();
         this.showStatus(`已載入「${parsed.title}」（${parsed.measures.length} 小節）`);
       } catch (err) {
         this.showStatus(err.message || '匯入失敗', true);
@@ -237,6 +245,56 @@ class SingphonyApp {
     });
   }
 
+  async loadPublicLibrary() {
+    try {
+      const res = await fetch(`./library/index.json?t=${Date.now()}`);
+      if (!res.ok) throw new Error('no index');
+      const data = await res.json();
+      this.publicSongs = Array.isArray(data.songs) ? data.songs : [];
+    } catch {
+      this.publicSongs = [];
+    }
+    this.renderPublicLibrary();
+  }
+
+  renderPublicLibrary() {
+    const frag = document.createDocumentFragment();
+    if (this.publicSongs.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'hint-text';
+      empty.textContent = '目前曲庫尚未加入歌曲，請先使用右上角「內建示範樂譜」或「匯入本機樂譜」試聽。';
+      frag.appendChild(empty);
+    } else {
+      this.publicSongs.forEach((song) => {
+        const row = document.createElement('div');
+        row.className = `song-row${this.activeSongId === song.id ? ' active' : ''}`;
+        row.innerHTML = `<div class="song-info"><div class="song-name"></div><div class="song-meta"></div></div><div class="song-actions"><button type="button" class="mini-btn role-vocal">▶ 練唱</button></div>`;
+        row.querySelector('.song-name').textContent = song.title;
+        row.querySelector('.song-meta').textContent = song.subtitle || `${song.measuresCount || '?'} 小節`;
+        row.querySelector('button').addEventListener('click', () => this.openLibrarySong(song));
+        frag.appendChild(row);
+      });
+    }
+    this.el.publicSongList.innerHTML = '';
+    this.el.publicSongList.appendChild(frag);
+  }
+
+  async openLibrarySong(song) {
+    try {
+      const res = await fetch(`./${song.file}?t=${Date.now()}`);
+      if (!res.ok) throw new Error(`讀取歌曲失敗（HTTP ${res.status}）`);
+      const xmlText = await res.text();
+      this.activeSongId = song.id;
+      const parsed = parseMusicXML(xmlText, song.title);
+      if (song.defaultBpm) parsed.defaultBpm = song.defaultBpm;
+      this.loadScore(parsed);
+      this.renderPublicLibrary();
+      this.showStatus(`已載入「${parsed.title}」`);
+    } catch (err) {
+      this.showStatus(err.message || '載入歌曲失敗', true);
+    }
+  }
+
   loadScore(score) {
     this.score = score;
     this.keyInfo = inferChordsForScore(score);
@@ -302,8 +360,8 @@ class SingphonyApp {
   applyLoopInputs() {
     if (!this.score) return;
     const max = this.score.measures.length;
-    let a = Math.max(1, Math.min(max, parseInt(this.el.loopStartInput.value, 10) || 1));
-    let b = Math.max(a, Math.min(max, parseInt(this.el.loopEndInput.value, 10) || a));
+    const a = Math.max(1, Math.min(max, parseInt(this.el.loopStartInput.value, 10) || 1));
+    const b = Math.max(a, Math.min(max, parseInt(this.el.loopEndInput.value, 10) || a));
     this.engine.setLoopRange(a - 1, b - 1);
     this.syncLoopInputs();
     this.setLoopEnabled(true);
@@ -524,7 +582,6 @@ class SingphonyApp {
     this.el.currentMeasureLabel.textContent = `M${measure.number}`;
     this.el.timeSigBadge.textContent = `${measure.beats}/${measure.beatType}`;
 
-    // Beat dots
     const totalDots = Math.max(1, Math.min(12, measure.beats));
     if (this.el.beatDots.children.length !== totalDots) {
       this.el.beatDots.innerHTML = '';
@@ -538,7 +595,6 @@ class SingphonyApp {
       dot.classList.toggle('active', idx + 1 === beatInMeasure);
     });
 
-    // Singing Guide Note & Chord
     const preferFlat = this.score.keyFifths < 0;
     const t = this.engine.transpose;
     if (isCountIn) {
@@ -564,7 +620,6 @@ class SingphonyApp {
       this.el.guideLyric.classList.add('hidden');
     }
 
-    // Highlight active measure cell
     if (measure.index !== this.lastActiveMeasureIdx) {
       const prevCell = this.el.measureGrid.querySelector('.measure-cell.playing');
       prevCell?.classList.remove('playing');

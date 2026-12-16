@@ -1,4 +1,4 @@
-const CACHE_NAME = 'singphony-cache-v3';
+const CACHE_NAME = 'singphony-cache-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -34,6 +34,24 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const url = new URL(event.request.url);
+  if (url.pathname.includes('/api/')) return;
+
+  if (url.pathname.includes('/library/')) {
+    event.respondWith(
+      fetch(event.request)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(event.request))
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;
