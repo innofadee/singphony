@@ -31,6 +31,7 @@ export class AudioEngine {
     this.activeCountInBeats = 0;
     this.schedulerTimer = null;
     this.rafId = null;
+    this.activeVoices = new Set();
 
     this.onProgress = null;
     this.onStateChange = null;
@@ -121,6 +122,7 @@ export class AudioEngine {
     this.anchorBeat = clamped;
     this.scheduledUntilBeat = clamped;
     if (this.isPlaying && this.ctx) {
+      this.silenceVoices();
       this.anchorAudioTime = this.ctx.currentTime + 0.04;
     }
     this.emitProgress(clamped);
@@ -172,6 +174,7 @@ export class AudioEngine {
     this.isPlaying = false;
     this.activeCountInBeats = 0;
     this.clearTimers();
+    this.silenceVoices();
     this.anchorBeat = nowBeat;
     this.scheduledUntilBeat = nowBeat;
     this.onStateChange?.(false);
@@ -181,11 +184,45 @@ export class AudioEngine {
     this.isPlaying = false;
     this.activeCountInBeats = 0;
     this.clearTimers();
+    this.silenceVoices();
     const resetBeat = this.loopEnabled ? this.getLoopRangeBeats().startBeat : 0;
     this.anchorBeat = resetBeat;
     this.scheduledUntilBeat = resetBeat;
     this.emitProgress(resetBeat);
     this.onStateChange?.(false);
+  }
+
+  trackVoice(nodes, envGain, startTime) {
+    const entry = { nodes, envGain, startTime };
+    this.activeVoices.add(entry);
+    if (nodes[0]) {
+      nodes[0].onended = () => {
+        this.activeVoices.delete(entry);
+      };
+    }
+  }
+
+  silenceVoices() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    for (const voice of this.activeVoices) {
+      try {
+        if (voice.startTime > now + 0.02) {
+          voice.envGain?.disconnect();
+          for (const node of voice.nodes) node.stop(voice.startTime);
+        } else {
+          if (voice.envGain) {
+            voice.envGain.gain.cancelScheduledValues(now);
+            voice.envGain.gain.setValueAtTime(Math.max(0.0001, voice.envGain.gain.value), now);
+            voice.envGain.gain.linearRampToValueAtTime(0.0001, now + 0.015);
+          }
+          for (const node of voice.nodes) node.stop(now + 0.02);
+        }
+      } catch {
+        // Ignore already-stopped Web Audio nodes
+      }
+    }
+    this.activeVoices.clear();
   }
 
   clearTimers() {
@@ -400,6 +437,7 @@ export class AudioEngine {
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(Math.min(2600, freq * 3.8), startTime);
 
+    const trackedNodes = [osc1, osc2];
     // Subtle vibrato on sustained notes
     if (durationSec > 0.35) {
       const lfo = ctx.createOscillator();
@@ -412,6 +450,7 @@ export class AudioEngine {
       lfoGain.connect(osc2.frequency);
       lfo.start(startTime);
       lfo.stop(startTime + durationSec + 0.06);
+      trackedNodes.push(lfo);
     }
 
     const mix2 = ctx.createGain();
@@ -435,6 +474,7 @@ export class AudioEngine {
     osc2.start(startTime);
     osc1.stop(startTime + durationSec + 0.06);
     osc2.stop(startTime + durationSec + 0.06);
+    this.trackVoice(trackedNodes, env, startTime);
   }
 
   triggerPianoNote(midi, startTime, durationSec, peakGain) {
@@ -468,6 +508,7 @@ export class AudioEngine {
     osc2.start(startTime);
     osc1.stop(startTime + durationSec + 0.1);
     osc2.stop(startTime + durationSec + 0.1);
+    this.trackVoice([osc1, osc2], env, startTime);
   }
 
   triggerClick(startTime, isAccent) {
@@ -485,6 +526,7 @@ export class AudioEngine {
     env.connect(this.compressor);
     osc.start(startTime);
     osc.stop(startTime + 0.05);
+    this.trackVoice([osc], env, startTime);
   }
 
   startProgressLoop() {
@@ -571,14 +613,12 @@ export class AudioEngine {
   findGuideNotes(beat, upcomingOnly = false) {
     if (!this.score) return { activeNote: null, nextNote: null };
     const anySolo = this.score.parts.some((p) => p.solo);
-    const hasVocalPart = this.score.parts.some((p) => p.role === 'vocal');
     const candidates = this.score.parts
-      .filter((part) => {
-        const audible = anySolo ? part.solo : (!part.muted && part.volume > 0.01);
-        if (!audible) return false;
-        return !hasVocalPart || part.role === 'vocal';
-      })
-      .sort((a, b) => b.volume - a.volume);
+      .filter((part) => (anySolo ? part.solo : !part.muted && part.volume > 0.01))
+      .sort((a, b) => {
+        if (Math.abs(b.volume - a.volume) > 0.01) return b.volume - a.volume;
+        return (b.role === 'vocal' ? 1 : 0) - (a.role === 'vocal' ? 1 : 0);
+      });
 
     for (const part of candidates) {
       if (!upcomingOnly) {

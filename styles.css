@@ -289,9 +289,9 @@ html, body {
 }
 
 .guide-pill-sub {
-  font-size: 0.78em;
+  font-size: 0.72em;
   font-weight: 700;
-  opacity: 0.88;
+  opacity: 0.72;
 }
 
 .guide-next-arrow {
@@ -949,4 +949,20 @@ input[type="range"] {
 
 .footer code {
   color: var(--text);
+}
+
+@media (max-width: 600px) {
+  .song-drawer-summary .drawer-title {
+    order: 1;
+  }
+
+  .song-drawer-summary #drawerCurrentSong {
+    order: 2;
+  }
+
+  .song-drawer-summary .part-spotlight-mid {
+    order: 3;
+    flex: 1 0 100%;
+    padding-top: 2px;
+  }
 }

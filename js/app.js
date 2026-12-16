@@ -317,7 +317,7 @@ class SingphonyApp {
     if (this.score) {
       const baseRoot = keyFifthsToRootPc(this.score.keyFifths, this.score.keyMode);
       const keyLabel = pcToName(baseRoot + t, this.score.keyFifths < 0) + (this.score.keyMode === 'minor' ? 'm' : '');
-      this.el.guideKey.textContent = `${keyLabel}調`;
+      this.el.guideKey.textContent = `(${keyLabel}調)`;
       this.renderMeasureGrid();
       this.engine.emitProgress(this.engine.getCurrentBeat());
     }
@@ -541,8 +541,9 @@ class SingphonyApp {
       const chordText = chordsList.length
         ? chordsList.map((c) => formatTransposedChord(c, this.engine.transpose, preferFlat)).join(' ')
         : '—';
-      cell.innerHTML = `<div class="m-top-row"><span class="m-num">M${m.number}</span>${abBadge}</div><span class="m-cue"></span><span class="m-chord">${chordText}</span>`;
+      cell.innerHTML = `<div class="m-top-row"><span class="m-num">M${m.number}</span>${abBadge}</div><span class="m-cue"></span><span class="m-chord"></span>`;
       cell.querySelector('.m-cue').textContent = cueText;
+      cell.querySelector('.m-chord').textContent = chordText;
 
       cell.addEventListener('click', () => this.handleMeasureClick(idx));
       frag.appendChild(cell);
@@ -569,6 +570,15 @@ class SingphonyApp {
       this.setLoopEnabled(true);
       this.engine.seekToMeasure(a);
       return;
+    }
+
+    if (
+      this.engine.loopEnabled &&
+      (idx < this.engine.loopStartMeasure || idx > this.engine.loopEndMeasure)
+    ) {
+      this.setLoopEnabled(false);
+      const mNum = this.score?.measures[idx]?.number || String(idx + 1);
+      this.showStatus(`已跳至 M${mNum}（超出原本 A-B 範圍，已關閉循環）`);
     }
 
     this.engine.seekToMeasure(idx);
@@ -760,6 +770,9 @@ class SingphonyApp {
           nextCell.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
         }
       }
+      this.el.cueJumpBar.querySelectorAll('.cue-jump-btn').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.index) === measure.index);
+      });
       this.lastActiveMeasureIdx = measure.index;
     }
   }
