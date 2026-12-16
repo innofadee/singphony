@@ -168,6 +168,12 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
           chord: null,
           chords: [],
           chordSource: null,
+          section: '',
+          lyricSnippet: '',
+          hasVocal: false,
+          vocalStartPhrase: false,
+          firstVocalMidi: null,
+          hasTimeChange: false,
         };
       }
 
@@ -177,8 +183,13 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
         if (divEl) divisions = Math.max(1, parseFloat(divEl.textContent) || 1);
         const timeEl = attr.querySelector('time');
         if (timeEl) {
-          beats = parseInt(timeEl.querySelector('beats')?.textContent || '4', 10) || 4;
-          beatType = parseInt(timeEl.querySelector('beat-type')?.textContent || '4', 10) || 4;
+          const nextBeats = parseInt(timeEl.querySelector('beats')?.textContent || '4', 10) || 4;
+          const nextBeatType = parseInt(timeEl.querySelector('beat-type')?.textContent || '4', 10) || 4;
+          if (pIdx === 0 && mIdx > 0 && (nextBeats !== beats || nextBeatType !== beatType)) {
+            measureMeta[mIdx].hasTimeChange = true;
+          }
+          beats = nextBeats;
+          beatType = nextBeatType;
         }
         const keyEl = attr.querySelector('key');
         if (keyEl) {
@@ -224,6 +235,11 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
         } else if (child.tagName === 'backup') {
           const dur = parseFloat(child.querySelector('duration')?.textContent || '0') || 0;
           cursor = Math.max(0, cursor - dur / divisions);
+        } else if (child.tagName === 'direction' && !measureMeta[mIdx].section) {
+          const reh = child.querySelector('rehearsal')?.textContent?.trim();
+          const words = child.querySelector('words')?.textContent?.trim();
+          const sec = reh || (words && /^(intro|verse|chorus|pre-?chorus|bridge|coda|outro|ending|主歌|副歌|前奏|間奏|尾奏|[A-Z]\d?)\b/i.test(words) ? words : '');
+          if (sec) measureMeta[mIdx].section = sec.slice(0, 14);
         } else if (child.tagName === 'harmony') {
           const parsedChord = parseHarmonyNode(child, keyFifths < 0);
           if (parsedChord) {
@@ -377,6 +393,28 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
   });
 
   assignSmartPartNames(parts);
+
+  // Build per-measure singing reference cues (vocal entry, lyric snippet)
+  const vocalParts = parts.filter((p) => p.role === 'vocal');
+  const guideParts = vocalParts.length > 0 ? vocalParts : parts;
+  guideParts.forEach((part) => {
+    part.notes.forEach((n) => {
+      const m = measureMeta[n.measureIndex];
+      if (!m) return;
+      m.hasVocal = true;
+      if (m.firstVocalMidi === null) m.firstVocalMidi = n.midi;
+      if (n.lyric && m.lyricSnippet.length < 5) {
+        m.lyricSnippet += n.lyric;
+      }
+    });
+  });
+
+  for (let i = 0; i < measureMeta.length; i++) {
+    const prevHasVocal = i > 0 ? measureMeta[i - 1].hasVocal : false;
+    if (measureMeta[i].hasVocal && !prevHasVocal) {
+      measureMeta[i].vocalStartPhrase = true;
+    }
+  }
 
   const firstM = measureMeta[0] || { keyFifths: 0, keyMode: 'major' };
   return {

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Singphony</title>
-  <meta name="description" content="Sing along with any MusicXML or MIDI score — part mixer, auto chord backing, tempo control, and measure A-B loop." />
+  <meta name="description" content="Sing along with scores — vocal part spotlight, chord backing, tempo control, and measure A-B loop." />
   <meta name="author" content="innofadee" />
 
   <meta name="theme-color" content="#0d0f17" />
@@ -25,7 +25,7 @@
       <div class="brand">
         <img class="brand-icon" src="./icons/icon.svg" alt="" width="28" height="28" />
         <div>
-          <div class="brand-title">SINGPHONY <span class="badge">v0.2</span></div>
+          <div class="brand-title">SINGPHONY <span class="badge">v0.3</span></div>
           <div class="brand-sub">Vocal &amp; Score Practice PWA</div>
         </div>
       </div>
@@ -34,26 +34,31 @@
     <!-- Status Banner -->
     <div id="statusBanner" class="status-banner hidden" role="status"></div>
 
-    <!-- PLAYER VIEW (Song Library + Interactive Singing Player) -->
-    <div id="playerView" class="view-stack">
-      <!-- Song Library Selector -->
-      <section class="card">
-        <div class="card-head">
-          <h2>🎶 曲庫選歌</h2>
+    <!-- 1. Collapsible Song Library Drawer -->
+    <details id="songDrawer" class="card drawer-card" open>
+      <summary class="drawer-summary">
+        <span>🎶 曲庫選歌</span>
+        <span id="drawerCurrentSong" class="pill">選擇歌曲</span>
+      </summary>
+      <div class="drawer-body">
+        <div id="publicSongList" class="song-list"></div>
+        <div class="demo-row">
+          <span class="control-label">內建示範樂譜</span>
           <select id="demoSelect" class="select-chip" aria-label="內建示範樂譜">
+            <option value="">— 選擇示範 —</option>
             <option value="melody">示範：單旋律練唱</option>
             <option value="satb">示範：SATB 四部合唱</option>
           </select>
         </div>
-        <div id="publicSongList" class="song-list"></div>
-      </section>
+      </div>
+    </details>
 
-      <!-- Hero: Now Playing & Singing Guide -->
+    <!-- 2. Hero: Now Playing & Quick Singing Controls -->
     <section class="card hero-card">
       <div class="score-meta-row">
         <div>
           <h1 id="scoreTitle" class="score-title">載入中…</h1>
-          <div id="scoreSubtitle" class="score-subtitle">MusicXML / MIDI 練唱播放器</div>
+          <div id="scoreSubtitle" class="score-subtitle">Singphony 練唱播放器</div>
         </div>
         <div class="measure-badge">
           <span id="currentMeasureLabel">M1</span>
@@ -79,7 +84,12 @@
 
       <div class="beat-row">
         <div id="beatDots" class="beat-dots" aria-label="節拍指示"></div>
-        <div id="timeSigBadge" class="pill">4/4</div>
+        <div class="bpm-inline">
+          <button class="mini-step-btn" data-bpm-delta="-5" type="button">-5</button>
+          <span id="bpmInlineVal" class="bpm-inline-val">72 BPM</span>
+          <button class="mini-step-btn" data-bpm-delta="5" type="button">+5</button>
+          <span id="timeSigBadge" class="pill">4/4</span>
+        </div>
       </div>
 
       <!-- Transport Controls -->
@@ -97,10 +107,13 @@
 
       <div class="quick-toggles">
         <button id="countInBtn" class="toggle-chip active" type="button" aria-pressed="true">
-          預備拍 (1 小節)
+          預備拍
         </button>
         <button id="metronomeBtn" class="toggle-chip" type="button" aria-pressed="false">
-          節拍器聲響
+          節拍器
+        </button>
+        <button id="chordBackingToggle" class="toggle-chip active" type="button" aria-pressed="true">
+          和弦伴奏
         </button>
         <button id="loopToggleBtn" class="toggle-chip" type="button" aria-pressed="false">
           A-B 循環：關
@@ -108,105 +121,127 @@
       </div>
     </section>
 
-    <!-- Tempo & Transpose -->
-    <section class="card">
+    <!-- 3. Quick Vocal Part Spotlight (shown automatically for multi-part scores) -->
+    <section id="partSpotlightCard" class="card hidden">
       <div class="card-head">
-        <h2>速度 (BPM) 與移調</h2>
-        <button id="resetTempoBtn" class="link-btn" type="button">重設原速</button>
+        <h2>🎤 突出練唱聲部</h2>
+        <span id="spotlightHint" class="pill">全體均衡</span>
       </div>
-
-      <div class="control-group">
-        <div class="control-row">
-          <span class="control-label">BPM 速度</span>
-          <span id="bpmValue" class="control-number">72</span>
-        </div>
-        <div class="slider-with-steps">
-          <button class="step-btn" data-bpm-delta="-5" type="button">-5</button>
-          <button class="step-btn" data-bpm-delta="-1" type="button">-1</button>
-          <input id="bpmSlider" type="range" min="40" max="200" step="1" value="72" />
-          <button class="step-btn" data-bpm-delta="1" type="button">+1</button>
-          <button class="step-btn" data-bpm-delta="5" type="button">+5</button>
-        </div>
-      </div>
-
-      <div class="control-group">
-        <div class="control-row">
-          <span class="control-label">移調 (符合個人音域)</span>
-          <span id="transposeValue" class="control-number">0 半音</span>
-        </div>
-        <div class="slider-with-steps">
-          <button class="step-btn" data-transpose-delta="-1" type="button">-1</button>
-          <input id="transposeSlider" type="range" min="-6" max="6" step="1" value="0" />
-          <button class="step-btn" data-transpose-delta="1" type="button">+1</button>
-        </div>
-      </div>
+      <div id="partSpotlightBar" class="spotlight-bar" role="group" aria-label="快速切換主唱聲部"></div>
     </section>
 
-    <!-- A-B Measure Loop & Measure Grid -->
+    <!-- 4. A-B Measure Loop & Visual Cues Grid -->
     <section class="card">
       <div class="card-head">
-        <h2>段落重複練習 (A-B Loop)</h2>
-        <div class="head-actions">
-          <button id="pickLoopBtn" class="chip-small" type="button">點選設 A-B</button>
-          <button id="clearLoopBtn" class="link-btn" type="button">清除</button>
-        </div>
+        <h2>🔁 段落循環 (A-B Loop)</h2>
+        <span id="loopRangeBadge" class="pill">全曲</span>
       </div>
 
-      <div class="loop-inputs">
-        <label class="loop-field">
-          <span>起點小節 (A)</span>
-          <input id="loopStartInput" type="number" min="1" value="1" />
-        </label>
-        <label class="loop-field">
-          <span>終點小節 (B)</span>
-          <input id="loopEndInput" type="number" min="1" value="4" />
-        </label>
+      <div class="loop-quick-actions">
+        <button id="setHereABtn" class="chip-small" type="button">設目前為 A</button>
+        <button id="setHereBBtn" class="chip-small" type="button">設目前為 B</button>
+        <button id="pickLoopBtn" class="chip-small" type="button">點兩格設 A-B</button>
+        <button id="clearLoopBtn" class="link-btn" type="button">重設全曲</button>
       </div>
 
-      <p class="hint-text" id="loopHint">點擊下方小節可直接跳轉；開啟「點選設 A-B」後依序點擊兩個小節即可快速框選練習段。</p>
+      <p class="hint-text" id="loopHint">點擊小節直接跳轉播放；帶有「🎤 進唱」表示人聲剛從休止進入，淡色格為前奏或休止。</p>
 
       <div id="measureGrid" class="measure-grid" aria-label="小節時間軸"></div>
     </section>
 
-    <!-- Parts & Vocal / Piano Mixer -->
-    <section class="card">
-      <div class="card-head">
-        <h2>聲部混音 (人聲 / 鋼琴區分)</h2>
-        <span id="partCountBadge" class="pill">1 軌</span>
-      </div>
-      <div id="partsList" class="parts-list"></div>
-    </section>
-
-    <!-- Auto Chord Backing -->
-    <section class="card">
-      <div class="card-head">
-        <h2>自動簡單和弦伴奏</h2>
-        <button id="chordBackingToggle" class="toggle-chip active" type="button" aria-pressed="true">
-          開啟中
-        </button>
-      </div>
-
-      <div class="chord-controls">
-        <label class="chord-select-wrap">
-          <span>伴奏型態</span>
-          <select id="chordPatternSelect">
-            <option value="block">簡單柱狀和弦 (Block)</option>
-            <option value="pulse">鋼琴拍點 (Pulse)</option>
-            <option value="arp">分解琶音 (Arpeggio)</option>
-          </select>
-        </label>
-
-        <div class="control-group">
-          <div class="control-row">
-            <span class="control-label">和弦音量</span>
-            <span id="chordVolValue" class="control-number">65%</span>
+    <!-- 5. Collapsible Advanced Settings -->
+    <details id="advancedDrawer" class="card drawer-card">
+      <summary class="drawer-summary">
+        <span>⚙️ 進階設定（移調、詳細速度、和弦型態、聲部混音）</span>
+      </summary>
+      <div class="drawer-body advanced-stack">
+        <!-- Tempo & Transpose -->
+        <div class="sub-section">
+          <div class="card-head">
+            <h3>速度 (BPM) 與移調</h3>
+            <button id="resetTempoBtn" class="link-btn" type="button">重設原速</button>
           </div>
-          <input id="chordVolSlider" type="range" min="0" max="100" step="1" value="65" />
+
+          <div class="control-group">
+            <div class="control-row">
+              <span class="control-label">BPM 速度</span>
+              <span id="bpmValue" class="control-number">72</span>
+            </div>
+            <div class="slider-with-steps">
+              <button class="step-btn" data-bpm-delta="-5" type="button">-5</button>
+              <button class="step-btn" data-bpm-delta="-1" type="button">-1</button>
+              <input id="bpmSlider" type="range" min="40" max="200" step="1" value="72" />
+              <button class="step-btn" data-bpm-delta="1" type="button">+1</button>
+              <button class="step-btn" data-bpm-delta="5" type="button">+5</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <div class="control-row">
+              <span class="control-label">移調 (符合個人音域)</span>
+              <span id="transposeValue" class="control-number">0 半音</span>
+            </div>
+            <div class="slider-with-steps">
+              <button class="step-btn" data-transpose-delta="-1" type="button">-1</button>
+              <input id="transposeSlider" type="range" min="-6" max="6" step="1" value="0" />
+              <button class="step-btn" data-transpose-delta="1" type="button">+1</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Exact A-B Measure Numbers -->
+        <div class="sub-section">
+          <div class="card-head">
+            <h3>手動指定循環小節編號</h3>
+          </div>
+          <div class="loop-inputs">
+            <label class="loop-field">
+              <span>起點小節 (A)</span>
+              <input id="loopStartInput" type="number" min="1" value="1" />
+            </label>
+            <label class="loop-field">
+              <span>終點小節 (B)</span>
+              <input id="loopEndInput" type="number" min="1" value="4" />
+            </label>
+          </div>
+        </div>
+
+        <!-- Chord Backing Details -->
+        <div class="sub-section">
+          <div class="card-head">
+            <h3>和弦伴奏細節</h3>
+          </div>
+          <div class="chord-controls">
+            <label class="chord-select-wrap">
+              <span>伴奏型態</span>
+              <select id="chordPatternSelect">
+                <option value="block">簡單柱狀和弦 (Block)</option>
+                <option value="pulse">鋼琴拍點 (Pulse)</option>
+                <option value="arp">分解琶音 (Arpeggio)</option>
+              </select>
+            </label>
+
+            <div class="control-group">
+              <div class="control-row">
+                <span class="control-label">和弦音量</span>
+                <span id="chordVolValue" class="control-number">65%</span>
+              </div>
+              <input id="chordVolSlider" type="range" min="0" max="100" step="1" value="65" />
+            </div>
+          </div>
+          <p id="chordSourceHint" class="hint-text"></p>
+        </div>
+
+        <!-- Detailed Parts Mixer -->
+        <div class="sub-section">
+          <div class="card-head">
+            <h3>聲部細部混音與音色</h3>
+            <span id="partCountBadge" class="pill">1 軌</span>
+          </div>
+          <div id="partsList" class="parts-list"></div>
         </div>
       </div>
-      <p id="chordSourceHint" class="hint-text"></p>
-    </section>
-    </div>
+    </details>
 
     <footer class="footer">
       Singphony · Vocal &amp; Score Practice PWA

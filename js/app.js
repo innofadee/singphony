@@ -27,9 +27,12 @@ class SingphonyApp {
     this.pickLoopStep = 0; // 0 = off, 1 = picking A, 2 = picking B
     this.lastActiveMeasureIdx = -1;
     this.activeSongId = 'demo-melody';
+    this.spotlightPartId = null;
     this.publicSongs = [];
 
     this.el = {
+      songDrawer: document.getElementById('songDrawer'),
+      drawerCurrentSong: document.getElementById('drawerCurrentSong'),
       demoSelect: document.getElementById('demoSelect'),
       statusBanner: document.getElementById('statusBanner'),
       publicSongList: document.getElementById('publicSongList'),
@@ -45,6 +48,7 @@ class SingphonyApp {
       guideKey: document.getElementById('guideKey'),
       guideLyric: document.getElementById('guideLyric'),
       beatDots: document.getElementById('beatDots'),
+      bpmInlineVal: document.getElementById('bpmInlineVal'),
       timeSigBadge: document.getElementById('timeSigBadge'),
 
       rewindBtn: document.getElementById('rewindBtn'),
@@ -54,12 +58,19 @@ class SingphonyApp {
       metronomeBtn: document.getElementById('metronomeBtn'),
       loopToggleBtn: document.getElementById('loopToggleBtn'),
 
+      partSpotlightCard: document.getElementById('partSpotlightCard'),
+      partSpotlightBar: document.getElementById('partSpotlightBar'),
+      spotlightHint: document.getElementById('spotlightHint'),
+
       bpmValue: document.getElementById('bpmValue'),
       bpmSlider: document.getElementById('bpmSlider'),
       resetTempoBtn: document.getElementById('resetTempoBtn'),
       transposeValue: document.getElementById('transposeValue'),
       transposeSlider: document.getElementById('transposeSlider'),
 
+      loopRangeBadge: document.getElementById('loopRangeBadge'),
+      setHereABtn: document.getElementById('setHereABtn'),
+      setHereBBtn: document.getElementById('setHereBBtn'),
       pickLoopBtn: document.getElementById('pickLoopBtn'),
       clearLoopBtn: document.getElementById('clearLoopBtn'),
       loopStartInput: document.getElementById('loopStartInput'),
@@ -108,11 +119,13 @@ class SingphonyApp {
     this.engine.onProgress = (info) => this.renderProgress(info);
 
     this.el.demoSelect.addEventListener('change', (e) => {
+      if (!e.target.value) return;
       try {
         const xml = e.target.value === 'satb' ? DEMO_SATB_XML : DEMO_MELODY_XML;
         this.activeSongId = e.target.value === 'satb' ? 'demo-satb' : 'demo-melody';
         this.loadScore(parseMusicXML(xml));
         this.renderPublicLibrary();
+        this.el.songDrawer.open = false;
         this.showStatus('已切換示範樂譜');
       } catch (err) {
         this.showStatus(err.message, true);
@@ -160,6 +173,9 @@ class SingphonyApp {
     this.el.loopStartInput.addEventListener('change', () => this.applyLoopInputs());
     this.el.loopEndInput.addEventListener('change', () => this.applyLoopInputs());
 
+    this.el.setHereABtn.addEventListener('click', () => this.setCurrentMeasureAsLoopEdge('A'));
+    this.el.setHereBBtn.addEventListener('click', () => this.setCurrentMeasureAsLoopEdge('B'));
+
     this.el.pickLoopBtn.addEventListener('click', () => {
       this.pickLoopStep = this.pickLoopStep === 0 ? 1 : 0;
       this.updatePickLoopUI();
@@ -178,7 +194,7 @@ class SingphonyApp {
     this.el.chordBackingToggle.addEventListener('click', () => {
       this.engine.chordBackingEnabled = !this.engine.chordBackingEnabled;
       this.el.chordBackingToggle.classList.toggle('active', this.engine.chordBackingEnabled);
-      this.el.chordBackingToggle.textContent = this.engine.chordBackingEnabled ? '開啟中' : '已關閉';
+      this.el.chordBackingToggle.textContent = this.engine.chordBackingEnabled ? '和弦伴奏' : '和弦伴奏：關';
       this.el.chordBackingToggle.setAttribute('aria-pressed', String(this.engine.chordBackingEnabled));
     });
 
@@ -240,10 +256,12 @@ class SingphonyApp {
       if (!res.ok) throw new Error(`讀取歌曲失敗（HTTP ${res.status}）`);
       const xmlText = await res.text();
       this.activeSongId = song.id;
+      this.el.demoSelect.value = '';
       const parsed = parseMusicXML(xmlText, song.title);
       if (song.defaultBpm) parsed.defaultBpm = song.defaultBpm;
       this.loadScore(parsed);
       this.renderPublicLibrary();
+      this.el.songDrawer.open = false;
       this.showStatus(`已載入「${parsed.title}」`);
     } catch (err) {
       this.showStatus(err.message || '載入歌曲失敗', true);
@@ -259,7 +277,9 @@ class SingphonyApp {
     this.setLoopEnabled(false);
     this.pickLoopStep = 0;
     this.lastActiveMeasureIdx = -1;
+    this.spotlightPartId = null;
 
+    this.el.drawerCurrentSong.textContent = score.title;
     this.el.scoreTitle.textContent = score.title;
     this.el.scoreSubtitle.textContent = score.subtitle;
     this.el.totalMeasuresLabel.textContent = String(score.measures.length);
@@ -270,6 +290,7 @@ class SingphonyApp {
     this.updateTranspose(0);
     this.syncLoopInputs();
     this.updatePickLoopUI();
+    this.renderSpotlight();
     this.renderParts();
     this.renderMeasureGrid();
     this.renderChordSourceHint();
@@ -286,6 +307,7 @@ class SingphonyApp {
   updateBpm(val) {
     this.engine.setBpm(val);
     this.el.bpmValue.textContent = String(this.engine.bpm);
+    this.el.bpmInlineVal.textContent = `${this.engine.bpm} BPM`;
     this.el.bpmSlider.value = String(this.engine.bpm);
   }
 
@@ -309,7 +331,39 @@ class SingphonyApp {
     this.el.loopToggleBtn.classList.toggle('active', enabled);
     this.el.loopToggleBtn.textContent = `A-B 循環：${enabled ? '開' : '關'}`;
     this.el.loopToggleBtn.setAttribute('aria-pressed', String(enabled));
+    this.updateLoopRangeBadge();
     this.renderMeasureGrid();
+  }
+
+  updateLoopRangeBadge() {
+    if (!this.score) return;
+    if (!this.engine.loopEnabled) {
+      this.el.loopRangeBadge.textContent = '全曲';
+      return;
+    }
+    const a = this.score.measures[this.engine.loopStartMeasure]?.number || String(this.engine.loopStartMeasure + 1);
+    const b = this.score.measures[this.engine.loopEndMeasure]?.number || String(this.engine.loopEndMeasure + 1);
+    const count = this.engine.loopEndMeasure - this.engine.loopStartMeasure + 1;
+    this.el.loopRangeBadge.textContent = a === b ? `M${a} 單小節` : `M${a}～M${b}（${count} 小節）`;
+  }
+
+  setCurrentMeasureAsLoopEdge(edge) {
+    if (!this.score) return;
+    const cur = Math.max(0, this.lastActiveMeasureIdx);
+    let a = this.engine.loopStartMeasure;
+    let b = this.engine.loopEndMeasure;
+    if (edge === 'A') {
+      a = cur;
+      if (b < a) b = a;
+    } else {
+      b = cur;
+      if (a > b) a = b;
+    }
+    this.engine.setLoopRange(a, b);
+    this.syncLoopInputs();
+    this.setLoopEnabled(true);
+    const mNum = this.score.measures[cur]?.number || String(cur + 1);
+    this.showStatus(`已將 M${mNum} 設為循環${edge === 'A' ? '起點 (A)' : '終點 (B)'}`);
   }
 
   applyLoopInputs() {
@@ -336,9 +390,62 @@ class SingphonyApp {
       this.el.pickLoopBtn.textContent = '請點終點 (B)';
       this.el.loopHint.textContent = '請再點擊要作為「終點 (B)」的小節。';
     } else {
-      this.el.pickLoopBtn.textContent = '點選設 A-B';
-      this.el.loopHint.textContent = '點擊下方小節可直接跳轉；開啟「點選設 A-B」後依序點擊兩個小節即可快速框選練習段。';
+      this.el.pickLoopBtn.textContent = '點兩格設 A-B';
+      this.el.loopHint.textContent = '點擊小節直接跳轉播放；帶有「🎤 進唱」表示人聲剛從休止進入，淡色格為前奏或休止。';
     }
+  }
+
+  renderSpotlight() {
+    if (!this.score || this.score.parts.length < 2) {
+      this.el.partSpotlightCard.classList.add('hidden');
+      this.el.partSpotlightBar.innerHTML = '';
+      return;
+    }
+    this.el.partSpotlightCard.classList.remove('hidden');
+    const frag = document.createDocumentFragment();
+
+    const makeBtn = (label, partId) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `spotlight-btn${this.spotlightPartId === partId ? ' active' : ''}`;
+      btn.textContent = label;
+      btn.addEventListener('click', () => this.applySpotlight(partId));
+      return btn;
+    };
+
+    frag.appendChild(makeBtn('全體均衡', null));
+    this.score.parts.forEach((p) => {
+      const shortName = p.name.replace(/\s*\([^)]*\)/g, '').trim() || p.name;
+      frag.appendChild(makeBtn(shortName, p.id));
+    });
+
+    this.el.partSpotlightBar.innerHTML = '';
+    this.el.partSpotlightBar.appendChild(frag);
+  }
+
+  applySpotlight(partId) {
+    if (!this.score) return;
+    this.spotlightPartId = partId;
+    if (partId === null) {
+      this.score.parts.forEach((p) => {
+        p.volume = 1.0;
+        p.muted = false;
+        p.solo = false;
+      });
+      this.el.spotlightHint.textContent = '全體均衡';
+    } else {
+      let chosenName = '';
+      this.score.parts.forEach((p) => {
+        const isTarget = p.id === partId;
+        p.volume = isTarget ? 1.0 : 0.28;
+        p.muted = false;
+        p.solo = false;
+        if (isTarget) chosenName = p.name.replace(/\s*\([^)]*\)/g, '').trim();
+      });
+      this.el.spotlightHint.textContent = `突出：${chosenName}`;
+    }
+    this.renderSpotlight();
+    this.renderParts();
   }
 
   renderChordSourceHint() {
@@ -362,23 +469,41 @@ class SingphonyApp {
       cell.className = 'measure-cell';
       cell.dataset.index = String(idx);
 
-      const inLoop =
-        this.engine.loopEnabled &&
-        idx >= this.engine.loopStartMeasure &&
-        idx <= this.engine.loopEndMeasure;
-      const isEdge =
-        this.engine.loopEnabled &&
-        (idx === this.engine.loopStartMeasure || idx === this.engine.loopEndMeasure);
+      const isStart = this.engine.loopEnabled && idx === this.engine.loopStartMeasure;
+      const isEnd = this.engine.loopEnabled && idx === this.engine.loopEndMeasure;
+      const inLoop = this.engine.loopEnabled && idx >= this.engine.loopStartMeasure && idx <= this.engine.loopEndMeasure;
 
       if (inLoop) cell.classList.add('in-loop');
-      if (isEdge) cell.classList.add('loop-edge');
+      if (isStart || isEnd) cell.classList.add('loop-edge');
       if (idx === this.lastActiveMeasureIdx) cell.classList.add('playing');
+      if (!m.hasVocal) cell.classList.add('no-vocal');
+      if (m.vocalStartPhrase) cell.classList.add('vocal-entry');
+
+      let abBadge = '';
+      if (isStart && isEnd) abBadge = '<span class="m-ab-tag">A=B</span>';
+      else if (isStart) abBadge = '<span class="m-ab-tag">A起</span>';
+      else if (isEnd) abBadge = '<span class="m-ab-tag">B終</span>';
+      else if (m.hasTimeChange) abBadge = `<span class="m-ab-tag">${m.beats}/${m.beatType}</span>`;
+
+      let cueText = '';
+      if (m.section) {
+        cueText = m.section;
+      } else if (m.lyricSnippet) {
+        cueText = m.lyricSnippet;
+      } else if (m.vocalStartPhrase) {
+        cueText = '🎤 進唱';
+      } else if (m.hasVocal && m.firstVocalMidi !== null) {
+        cueText = formatMidiNote(m.firstVocalMidi + this.engine.transpose);
+      } else {
+        cueText = idx < 4 ? '前奏/休止' : '休止';
+      }
 
       const chordsList = m.chords?.length ? m.chords : m.chord ? [m.chord] : [];
       const chordText = chordsList.length
         ? chordsList.map((c) => formatTransposedChord(c, this.engine.transpose, preferFlat)).join(' ')
         : '—';
-      cell.innerHTML = `<span class="m-num">M${m.number}</span><span class="m-chord">${chordText}</span>`;
+      cell.innerHTML = `<div class="m-top-row"><span class="m-num">M${m.number}</span>${abBadge}</div><span class="m-cue"></span><span class="m-chord">${chordText}</span>`;
+      cell.querySelector('.m-cue').textContent = cueText;
 
       cell.addEventListener('click', () => this.handleMeasureClick(idx));
       frag.appendChild(cell);
