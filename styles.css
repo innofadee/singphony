@@ -217,14 +217,15 @@ html, body {
 
 .score-meta-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  align-items: flex-start;
-  gap: 10px;
+  align-items: center;
+  gap: 8px 10px;
 }
 
 .score-heading {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 180px;
 }
 
 .score-title-line {
@@ -287,8 +288,39 @@ html, body {
 .accent-blue { color: var(--blue); }
 .accent-violet { color: var(--violet); }
 
-.part-spotlight-inline {
-  padding: 2px 0;
+.part-spotlight-row {
+  padding: 0 2px;
+}
+
+.inline-drawer {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.inline-drawer-summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
+  user-select: none;
+}
+
+.inline-drawer-summary::-webkit-details-marker {
+  display: none;
+}
+
+.playback-options-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .spotlight-hint {
@@ -309,17 +341,11 @@ html, body {
   border-radius: 10px;
 }
 
-.beat-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
 .beat-dots {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
+  justify-content: center;
   flex-wrap: wrap;
 }
 
@@ -365,8 +391,8 @@ html, body {
 }
 
 .toggle-chip {
-  padding: 8px 12px;
-  font-size: 0.8rem;
+  padding: 6px 10px;
+  font-size: 0.78rem;
 }
 
 .toggle-chip.active {

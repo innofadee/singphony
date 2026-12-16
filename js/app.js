@@ -48,6 +48,7 @@ class SingphonyApp {
       beatDots: document.getElementById('beatDots'),
       bpmInlineVal: document.getElementById('bpmInlineVal'),
       timeSigBadge: document.getElementById('timeSigBadge'),
+      heroOptionsMeta: document.getElementById('heroOptionsMeta'),
 
       rewindBtn: document.getElementById('rewindBtn'),
       playBtn: document.getElementById('playBtn'),
@@ -136,7 +137,11 @@ class SingphonyApp {
       this.el.metronomeBtn.setAttribute('aria-pressed', String(this.engine.metronomeEnabled));
     });
 
-    this.el.loopToggleBtn.addEventListener('click', () => this.setLoopEnabled(!this.engine.loopEnabled));
+    this.el.loopToggleBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.setLoopEnabled(!this.engine.loopEnabled);
+    });
 
     this.el.bpmSlider.addEventListener('input', (e) => this.updateBpm(Number(e.target.value)));
     document.querySelectorAll('[data-bpm-delta]').forEach((btn) => {
@@ -303,6 +308,9 @@ class SingphonyApp {
     this.el.bpmValue.textContent = String(this.engine.bpm);
     this.el.bpmInlineVal.textContent = `${this.engine.bpm} BPM`;
     this.el.bpmSlider.value = String(this.engine.bpm);
+    if (this.el.heroOptionsMeta) {
+      this.el.heroOptionsMeta.textContent = `${this.engine.bpm} BPM · ${this.el.timeSigBadge.textContent}`;
+    }
   }
 
   updateTranspose(val) {
@@ -691,7 +699,11 @@ class SingphonyApp {
     if (!measure) return;
 
     this.el.currentMeasureLabel.textContent = `M${measure.number}`;
-    this.el.timeSigBadge.textContent = `${measure.beats}/${measure.beatType}`;
+    const sig = `${measure.beats}/${measure.beatType}`;
+    this.el.timeSigBadge.textContent = sig;
+    if (this.el.heroOptionsMeta) {
+      this.el.heroOptionsMeta.textContent = `${this.engine.bpm} BPM · ${sig}`;
+    }
 
     const totalDots = Math.max(1, Math.min(12, measure.beats));
     if (this.el.beatDots.children.length !== totalDots) {
