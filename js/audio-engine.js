@@ -1,0 +1,568 @@
+import { chordToMidiNotes } from './chord-engine.js';
+
+function midiToFreq(midi) {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+export class AudioEngine {
+  constructor() {
+    this.ctx = null;
+    this.masterGain = null;
+    this.compressor = null;
+
+    this.score = null;
+    this.bpm = 72;
+    this.transpose = 0;
+    this.countInEnabled = true;
+    this.metronomeEnabled = false;
+
+    this.loopEnabled = false;
+    this.loopStartMeasure = 0;
+    this.loopEndMeasure = 0;
+
+    this.chordBackingEnabled = true;
+    this.chordPattern = 'block'; // 'block' | 'pulse' | 'arp'
+    this.chordVolume = 0.65;
+
+    this.isPlaying = false;
+    this.anchorAudioTime = 0;
+    this.anchorBeat = 0;
+    this.scheduledUntilBeat = 0;
+    this.activeCountInBeats = 0;
+    this.schedulerTimer = null;
+    this.rafId = null;
+
+    this.onProgress = null;
+    this.onStateChange = null;
+  }
+
+  ensureContext() {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AudioCtx();
+      this.compressor = this.ctx.createDynamicsCompressor();
+      this.compressor.threshold.value = -14;
+      this.compressor.knee.value = 18;
+      this.compressor.ratio.value = 6;
+      this.compressor.attack.value = 0.005;
+      this.compressor.release.value = 0.15;
+
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = 0.85;
+      this.compressor.connect(this.masterGain);
+      this.masterGain.connect(this.ctx.destination);
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+  }
+
+  setScore(score) {
+    this.stop();
+    this.score = score;
+    this.bpm = score?.defaultBpm || 72;
+    this.anchorBeat = 0;
+    this.loopStartMeasure = 0;
+    this.loopEndMeasure = Math.max(0, (score?.measures.length || 1) - 1);
+  }
+
+  getLoopRangeBeats() {
+    if (!this.score || this.score.measures.length === 0) {
+      return { startBeat: 0, endBeat: 4 };
+    }
+    const maxIdx = this.score.measures.length - 1;
+    const sIdx = Math.max(0, Math.min(maxIdx, this.loopStartMeasure));
+    const eIdx = Math.max(sIdx, Math.min(maxIdx, this.loopEndMeasure));
+    const startM = this.score.measures[sIdx];
+    const endM = this.score.measures[eIdx];
+    return {
+      startBeat: startM.startBeat,
+      endBeat: endM.startBeat + endM.durationBeats,
+    };
+  }
+
+  getCurrentBeat() {
+    if (!this.isPlaying || !this.ctx) return Math.max(0, this.anchorBeat);
+    if (this.ctx.currentTime < this.anchorAudioTime) return this.anchorBeat;
+    const elapsed = this.ctx.currentTime - this.anchorAudioTime;
+    return this.anchorBeat + elapsed * (this.bpm / 60);
+  }
+
+  setBpm(newBpm) {
+    const clamped = Math.max(40, Math.min(200, Math.round(newBpm)));
+    if (this.isPlaying && this.ctx && this.ctx.currentTime >= this.anchorAudioTime) {
+      const now = this.ctx.currentTime;
+      this.anchorBeat = this.anchorBeat + (now - this.anchorAudioTime) * (this.bpm / 60);
+      this.anchorAudioTime = now;
+    }
+    this.bpm = clamped;
+  }
+
+  setTranspose(semitones) {
+    this.transpose = Math.max(-6, Math.min(6, Math.round(semitones)));
+  }
+
+  setLoopRange(startIdx, endIdx) {
+    if (!this.score) return;
+    const maxIdx = this.score.measures.length - 1;
+    this.loopStartMeasure = Math.max(0, Math.min(maxIdx, startIdx));
+    this.loopEndMeasure = Math.max(this.loopStartMeasure, Math.min(maxIdx, endIdx));
+  }
+
+  seekToMeasure(measureIdx) {
+    if (!this.score || !this.score.measures[measureIdx]) return;
+    const targetBeat = this.score.measures[measureIdx].startBeat;
+    this.seekToBeat(targetBeat);
+  }
+
+  seekToBeat(beat) {
+    const clamped = Math.max(0, Math.min(this.score?.totalBeats || 0, beat));
+    this.activeCountInBeats = 0;
+    this.anchorBeat = clamped;
+    this.scheduledUntilBeat = clamped;
+    if (this.isPlaying && this.ctx) {
+      this.anchorAudioTime = this.ctx.currentTime + 0.04;
+    }
+    this.emitProgress(clamped);
+  }
+
+  play() {
+    if (!this.score || this.score.measures.length === 0) return;
+    this.ensureContext();
+
+    if (this.isPlaying) {
+      this.pause();
+      return;
+    }
+
+    let startBeat = this.anchorBeat;
+    if (this.loopEnabled) {
+      const { startBeat: lStart, endBeat: lEnd } = this.getLoopRangeBeats();
+      if (startBeat < lStart || startBeat >= lEnd) {
+        startBeat = lStart;
+      }
+    } else if (startBeat >= this.score.totalBeats - 0.05) {
+      startBeat = 0;
+    }
+
+    const startMeasure = this.findMeasureAtBeat(startBeat);
+    const countInBeats = this.countInEnabled ? (startMeasure?.beats || 4) : 0;
+    const secPerBeat = 60 / this.bpm;
+    const countStartAudioTime = this.ctx.currentTime + 0.06;
+
+    this.activeCountInBeats = countInBeats;
+    for (let i = 0; i < countInBeats; i++) {
+      this.triggerClick(countStartAudioTime + i * secPerBeat, i === 0);
+    }
+
+    this.anchorBeat = startBeat;
+    this.scheduledUntilBeat = startBeat;
+    this.anchorAudioTime = countStartAudioTime + countInBeats * secPerBeat;
+    this.isPlaying = true;
+
+    this.schedulerTimer = window.setInterval(() => this.scheduleTick(), 25);
+    this.scheduleTick();
+    this.startProgressLoop();
+    this.onStateChange?.(true);
+  }
+
+  pause() {
+    if (!this.isPlaying) return;
+    const nowBeat = this.getCurrentBeat();
+    this.isPlaying = false;
+    this.activeCountInBeats = 0;
+    this.clearTimers();
+    this.anchorBeat = nowBeat;
+    this.scheduledUntilBeat = nowBeat;
+    this.onStateChange?.(false);
+  }
+
+  stop() {
+    this.isPlaying = false;
+    this.activeCountInBeats = 0;
+    this.clearTimers();
+    const resetBeat = this.loopEnabled ? this.getLoopRangeBeats().startBeat : 0;
+    this.anchorBeat = resetBeat;
+    this.scheduledUntilBeat = resetBeat;
+    this.emitProgress(resetBeat);
+    this.onStateChange?.(false);
+  }
+
+  clearTimers() {
+    if (this.schedulerTimer !== null) {
+      clearInterval(this.schedulerTimer);
+      this.schedulerTimer = null;
+    }
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
+  beatToTime(beat) {
+    return this.anchorAudioTime + (beat - this.anchorBeat) * (60 / this.bpm);
+  }
+
+  findMeasureAtBeat(beat) {
+    if (!this.score) return null;
+    for (let i = 0; i < this.score.measures.length; i++) {
+      const m = this.score.measures[i];
+      if (beat >= m.startBeat - 1e-4 && beat < m.startBeat + m.durationBeats - 1e-4) {
+        return m;
+      }
+    }
+    return this.score.measures[this.score.measures.length - 1] || null;
+  }
+
+  scheduleTick() {
+    if (!this.isPlaying || !this.ctx || !this.score) return;
+
+    const lookaheadSec = 0.14;
+    const secPerBeat = 60 / this.bpm;
+    const horizonTime = this.ctx.currentTime + lookaheadSec;
+    if (horizonTime <= this.anchorAudioTime) return;
+
+    const horizonBeat = this.anchorBeat + (horizonTime - this.anchorAudioTime) * (this.bpm / 60);
+
+    const playEndBeat = this.loopEnabled
+      ? this.getLoopRangeBeats().endBeat
+      : this.score.totalBeats;
+    const loopStartBeat = this.loopEnabled ? this.getLoopRangeBeats().startBeat : 0;
+
+    let fromBeat = this.scheduledUntilBeat;
+    let toBeat = horizonBeat;
+
+    while (toBeat > fromBeat) {
+      const segmentEnd = Math.min(toBeat, playEndBeat);
+      if (segmentEnd > fromBeat) {
+        this.scheduleWindow(fromBeat, segmentEnd, secPerBeat);
+      }
+
+      if (segmentEnd >= playEndBeat - 1e-5) {
+        if (this.loopEnabled) {
+          const overflow = toBeat - playEndBeat;
+          // Shift anchor cleanly to loopStartBeat without drift
+          this.anchorAudioTime = this.beatToTime(playEndBeat);
+          this.anchorBeat = loopStartBeat;
+          fromBeat = loopStartBeat;
+          toBeat = loopStartBeat + overflow;
+        } else {
+          // End of score reached
+          const endTime = this.beatToTime(playEndBeat);
+          const remainingMs = Math.max(50, (endTime - this.ctx.currentTime) * 1000 + 80);
+          this.scheduledUntilBeat = playEndBeat;
+          window.setTimeout(() => {
+            if (this.isPlaying && this.getCurrentBeat() >= playEndBeat - 0.1) {
+              this.stop();
+            }
+          }, remainingMs);
+          return;
+        }
+      } else {
+        fromBeat = segmentEnd;
+      }
+    }
+
+    this.scheduledUntilBeat = toBeat;
+  }
+
+  scheduleWindow(fromBeat, toBeat, secPerBeat) {
+    const anySolo = this.score.parts.some((p) => p.solo);
+
+    // Part notes
+    this.score.parts.forEach((part) => {
+      const audible = anySolo ? part.solo : !part.muted;
+      if (!audible || part.volume <= 0.01) return;
+
+      for (let i = 0; i < part.notes.length; i++) {
+        const n = part.notes[i];
+        if (n.startBeat >= fromBeat - 1e-5 && n.startBeat < toBeat - 1e-5) {
+          const t = this.beatToTime(n.startBeat);
+          const durSec = Math.max(0.06, n.durationBeats * secPerBeat * 0.96);
+          const midi = Math.max(24, Math.min(108, n.midi + this.transpose));
+          const gain = part.volume * n.velocity * (part.role === 'vocal' ? 0.34 : 0.24);
+          if (part.role === 'vocal') {
+            this.triggerVocalNote(midi, t, durSec, gain);
+          } else {
+            this.triggerPianoNote(midi, t, durSec, gain);
+          }
+        }
+      }
+    });
+
+    // Chord backing + Metronome per measure
+    this.score.measures.forEach((m) => {
+      const mEnd = m.startBeat + m.durationBeats;
+      if (mEnd <= fromBeat || m.startBeat >= toBeat) return;
+
+      if (this.metronomeEnabled) {
+        const step = 4 / (m.beatType || 4);
+        for (let offset = 0; offset < m.durationBeats - 1e-4; offset += step) {
+          const b = m.startBeat + offset;
+          if (b >= fromBeat - 1e-5 && b < toBeat - 1e-5) {
+            this.triggerClick(this.beatToTime(b), offset < 0.01);
+          }
+        }
+      }
+
+      if (this.chordBackingEnabled && this.chordVolume > 0.01 && m.chord) {
+        this.scheduleMeasureChord(m, fromBeat, toBeat, secPerBeat);
+      }
+    });
+  }
+
+  scheduleMeasureChord(measure, fromBeat, toBeat, secPerBeat) {
+    const chords = measure.chords?.length
+      ? measure.chords
+      : measure.chord
+      ? [{ ...measure.chord, beatOffset: 0 }]
+      : [];
+    if (chords.length === 0) return;
+
+    const baseGain = this.chordVolume * 0.16;
+    const mEnd = measure.startBeat + measure.durationBeats;
+
+    chords.forEach((ch, cIdx) => {
+      const spanStart = measure.startBeat + (ch.beatOffset || 0);
+      const nextOffset = cIdx + 1 < chords.length ? chords[cIdx + 1].beatOffset : measure.durationBeats;
+      const spanEnd = Math.min(mEnd, measure.startBeat + nextOffset);
+      const spanDur = spanEnd - spanStart;
+      if (spanDur <= 0.05 || spanEnd <= fromBeat || spanStart >= toBeat) return;
+
+      const notes = chordToMidiNotes(ch, this.transpose);
+      if (notes.length === 0) return;
+
+      if (this.chordPattern === 'block') {
+        if (spanStart >= fromBeat - 1e-5 && spanStart < toBeat - 1e-5) {
+          const t = this.beatToTime(spanStart);
+          const dur = Math.max(0.15, spanDur * secPerBeat * 0.92);
+          notes.forEach((midi, idx) => {
+            this.triggerPianoNote(midi, t, dur, baseGain * (idx === 0 ? 1.1 : 0.85));
+          });
+        }
+        return;
+      }
+
+      if (this.chordPattern === 'pulse') {
+        const step = 4 / (measure.beatType || 4);
+        for (let off = 0; off < spanDur - 1e-4; off += step) {
+          const b = spanStart + off;
+          if (b >= fromBeat - 1e-5 && b < toBeat - 1e-5) {
+            const t = this.beatToTime(b);
+            const dur = Math.max(0.1, step * secPerBeat * 0.85);
+            if (off < 0.01) {
+              notes.forEach((midi) => this.triggerPianoNote(midi, t, dur, baseGain));
+            } else {
+              notes.slice(1).forEach((midi) => this.triggerPianoNote(midi, t, dur, baseGain * 0.65));
+            }
+          }
+        }
+        return;
+      }
+
+      // 'arp': gentle broken chord across eighth steps
+      const step = 0.5;
+      let arpIdx = 0;
+      for (let off = 0; off < spanDur - 1e-4; off += step) {
+        const b = spanStart + off;
+        if (b >= fromBeat - 1e-5 && b < toBeat - 1e-5) {
+          const t = this.beatToTime(b);
+          const midi = notes[arpIdx % notes.length];
+          const dur = Math.max(0.12, step * secPerBeat * 1.4);
+          this.triggerPianoNote(midi, t, dur, baseGain * (arpIdx === 0 ? 1.15 : 0.85));
+        }
+        arpIdx++;
+      }
+    });
+  }
+
+  triggerVocalNote(midi, startTime, durationSec, peakGain) {
+    const ctx = this.ctx;
+    const freq = midiToFreq(midi);
+
+    const osc1 = ctx.createOscillator();
+    osc1.type = 'triangle';
+    osc1.frequency.setValueAtTime(freq, startTime);
+
+    const osc2 = ctx.createOscillator();
+    osc2.type = 'sawtooth';
+    osc2.frequency.setValueAtTime(freq, startTime);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(Math.min(2600, freq * 3.8), startTime);
+
+    // Subtle vibrato on sustained notes
+    if (durationSec > 0.35) {
+      const lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      lfo.frequency.setValueAtTime(5.2, startTime);
+      lfoGain.gain.setValueAtTime(0, startTime);
+      lfoGain.gain.linearRampToValueAtTime(freq * 0.006, startTime + Math.min(0.28, durationSec * 0.5));
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc1.frequency);
+      lfoGain.connect(osc2.frequency);
+      lfo.start(startTime);
+      lfo.stop(startTime + durationSec + 0.06);
+    }
+
+    const mix2 = ctx.createGain();
+    mix2.gain.value = 0.25;
+
+    const env = ctx.createGain();
+    const attack = Math.min(0.035, durationSec * 0.25);
+    const release = Math.min(0.06, durationSec * 0.3);
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + attack);
+    env.gain.setValueAtTime(peakGain * 0.88, startTime + Math.max(attack, durationSec - release));
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec + 0.04);
+
+    osc1.connect(filter);
+    osc2.connect(mix2);
+    mix2.connect(filter);
+    filter.connect(env);
+    env.connect(this.compressor);
+
+    osc1.start(startTime);
+    osc2.start(startTime);
+    osc1.stop(startTime + durationSec + 0.06);
+    osc2.stop(startTime + durationSec + 0.06);
+  }
+
+  triggerPianoNote(midi, startTime, durationSec, peakGain) {
+    const ctx = this.ctx;
+    const freq = midiToFreq(midi);
+
+    const osc1 = ctx.createOscillator();
+    osc1.type = 'triangle';
+    osc1.frequency.setValueAtTime(freq, startTime);
+
+    const osc2 = ctx.createOscillator();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(freq * 2, startTime);
+
+    const overtoneGain = ctx.createGain();
+    overtoneGain.gain.setValueAtTime(0.28, startTime);
+    overtoneGain.gain.exponentialRampToValueAtTime(0.02, startTime + Math.min(0.35, durationSec));
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.008);
+    env.gain.exponentialRampToValueAtTime(Math.max(0.0002, peakGain * 0.25), startTime + Math.min(durationSec, 0.9));
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec + 0.08);
+
+    osc1.connect(env);
+    osc2.connect(overtoneGain);
+    overtoneGain.connect(env);
+    env.connect(this.compressor);
+
+    osc1.start(startTime);
+    osc2.start(startTime);
+    osc1.stop(startTime + durationSec + 0.1);
+    osc2.stop(startTime + durationSec + 0.1);
+  }
+
+  triggerClick(startTime, isAccent) {
+    const ctx = this.ctx;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(isAccent ? 1150 : 780, startTime);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(isAccent ? 0.28 : 0.16, startTime + 0.002);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.045);
+
+    osc.connect(env);
+    env.connect(this.compressor);
+    osc.start(startTime);
+    osc.stop(startTime + 0.05);
+  }
+
+  startProgressLoop() {
+    const tick = () => {
+      if (!this.isPlaying) return;
+      if (this.ctx && this.ctx.currentTime < this.anchorAudioTime && this.activeCountInBeats > 0) {
+        const remainingSec = this.anchorAudioTime - this.ctx.currentTime;
+        const secPerBeat = 60 / this.bpm;
+        const countBeat = Math.max(
+          1,
+          Math.min(this.activeCountInBeats, this.activeCountInBeats - Math.floor(remainingSec / secPerBeat))
+        );
+        const m = this.findMeasureAtBeat(this.anchorBeat);
+        this.onProgress?.({
+          isCountIn: true,
+          beat: this.anchorBeat,
+          measure: m,
+          beatInMeasure: countBeat,
+          vocalNote: null,
+          lyric: '',
+        });
+      } else {
+        this.emitProgress(this.getCurrentBeat());
+      }
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  emitProgress(beat) {
+    if (!this.score) return;
+    if (beat < 0) {
+      const m = this.loopEnabled
+        ? this.score.measures[this.loopStartMeasure]
+        : this.score.measures[0];
+      const countBeat = Math.max(1, (m?.beats || 4) + Math.floor(beat) + 1);
+      this.onProgress?.({
+        isCountIn: true,
+        beat,
+        measure: m,
+        beatInMeasure: countBeat,
+        vocalNote: null,
+        lyric: '',
+      });
+      return;
+    }
+
+    const m = this.findMeasureAtBeat(beat);
+    const beatStep = 4 / (m?.beatType || 4);
+    const beatInMeasure = m ? Math.floor((beat - m.startBeat) / beatStep) + 1 : 1;
+
+    let activeChord = m?.chord || null;
+    if (m?.chords?.length) {
+      const relBeat = beat - m.startBeat;
+      for (let i = m.chords.length - 1; i >= 0; i--) {
+        if (relBeat >= (m.chords[i].beatOffset || 0) - 0.05) {
+          activeChord = m.chords[i];
+          break;
+        }
+      }
+    }
+
+    // Find active vocal note for singing guide
+    const anySolo = this.score.parts.some((p) => p.solo);
+    let activeNote = null;
+    for (const part of this.score.parts) {
+      const audible = anySolo ? part.solo : !part.muted;
+      if (!audible) continue;
+      if (part.role !== 'vocal' && this.score.parts.some((p) => p.role === 'vocal')) continue;
+      for (const n of part.notes) {
+        if (beat >= n.startBeat - 0.02 && beat < n.startBeat + n.durationBeats) {
+          activeNote = n;
+          break;
+        }
+      }
+      if (activeNote) break;
+    }
+
+    this.onProgress?.({
+      isCountIn: false,
+      beat,
+      measure: m,
+      beatInMeasure,
+      activeChord,
+      vocalNote: activeNote,
+      lyric: activeNote?.lyric || '',
+    });
+  }
+}

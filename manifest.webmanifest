@@ -1,0 +1,20 @@
+{
+  "name": "Singphony",
+  "short_name": "Singphony",
+  "description": "Turn sheet music (MusicXML / MIDI) into interactive vocal & chord backing playback for learning to sing.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d0f17",
+  "theme_color": "#0d0f17",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

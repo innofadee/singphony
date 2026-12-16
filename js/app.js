@@ -1,0 +1,585 @@
+import { AudioEngine } from './audio-engine.js';
+import { inferChordsForScore, keyFifthsToRootPc, pcToName } from './chord-engine.js';
+import { DEMO_MELODY_XML, DEMO_SATB_XML } from './demo-scores.js';
+import { exportScoreToMidiBlob } from './midi-export.js';
+import { parseMidi } from './midi-parser.js';
+import { parseMusicXML } from './musicxml-parser.js';
+
+const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const SOLFEGE_MOVABLE = ['Do', 'Di', 'Re', 'Me', 'Mi', 'Fa', 'Fi', 'Sol', 'Le', 'La', 'Te', 'Ti'];
+
+function formatMidiNote(midi) {
+  const pc = ((midi % 12) + 12) % 12;
+  const oct = Math.floor(midi / 12) - 1;
+  return `${NOTE_NAMES[pc]}${oct}`;
+}
+
+function formatTransposedChord(chord, transpose, preferFlat) {
+  if (!chord) return '—';
+  const root = pcToName(chord.rootPc + transpose, preferFlat);
+  const bass = typeof chord.bassPc === 'number' ? '/' + pcToName(chord.bassPc + transpose, preferFlat) : '';
+  return root + (chord.quality || '') + bass;
+}
+
+class SingphonyApp {
+  constructor() {
+    this.engine = new AudioEngine();
+    this.score = null;
+    this.keyInfo = null;
+    this.pickLoopStep = 0; // 0 = off, 1 = picking A, 2 = picking B
+    this.lastActiveMeasureIdx = -1;
+
+    this.el = {
+      demoSelect: document.getElementById('demoSelect'),
+      fileInput: document.getElementById('fileInput'),
+      exportMidiBtn: document.getElementById('exportMidiBtn'),
+      statusBanner: document.getElementById('statusBanner'),
+
+      scoreTitle: document.getElementById('scoreTitle'),
+      scoreSubtitle: document.getElementById('scoreSubtitle'),
+      currentMeasureLabel: document.getElementById('currentMeasureLabel'),
+      totalMeasuresLabel: document.getElementById('totalMeasuresLabel'),
+
+      guideNote: document.getElementById('guideNote'),
+      guideSolfege: document.getElementById('guideSolfege'),
+      guideChord: document.getElementById('guideChord'),
+      guideKey: document.getElementById('guideKey'),
+      guideLyric: document.getElementById('guideLyric'),
+      beatDots: document.getElementById('beatDots'),
+      timeSigBadge: document.getElementById('timeSigBadge'),
+
+      rewindBtn: document.getElementById('rewindBtn'),
+      playBtn: document.getElementById('playBtn'),
+      stopBtn: document.getElementById('stopBtn'),
+      countInBtn: document.getElementById('countInBtn'),
+      metronomeBtn: document.getElementById('metronomeBtn'),
+      loopToggleBtn: document.getElementById('loopToggleBtn'),
+
+      bpmValue: document.getElementById('bpmValue'),
+      bpmSlider: document.getElementById('bpmSlider'),
+      resetTempoBtn: document.getElementById('resetTempoBtn'),
+      transposeValue: document.getElementById('transposeValue'),
+      transposeSlider: document.getElementById('transposeSlider'),
+
+      pickLoopBtn: document.getElementById('pickLoopBtn'),
+      clearLoopBtn: document.getElementById('clearLoopBtn'),
+      loopStartInput: document.getElementById('loopStartInput'),
+      loopEndInput: document.getElementById('loopEndInput'),
+      loopHint: document.getElementById('loopHint'),
+      measureGrid: document.getElementById('measureGrid'),
+
+      partCountBadge: document.getElementById('partCountBadge'),
+      partsList: document.getElementById('partsList'),
+
+      chordBackingToggle: document.getElementById('chordBackingToggle'),
+      chordPatternSelect: document.getElementById('chordPatternSelect'),
+      chordVolValue: document.getElementById('chordVolValue'),
+      chordVolSlider: document.getElementById('chordVolSlider'),
+      chordSourceHint: document.getElementById('chordSourceHint'),
+    };
+
+    this.bindEvents();
+    this.registerServiceWorker();
+    this.loadScore(parseMusicXML(DEMO_MELODY_XML));
+  }
+
+  registerServiceWorker() {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  }
+
+  showStatus(msg, isError = false) {
+    this.el.statusBanner.textContent = msg;
+    this.el.statusBanner.classList.toggle('error', isError);
+    this.el.statusBanner.classList.remove('hidden');
+    clearTimeout(this.statusTimer);
+    this.statusTimer = setTimeout(() => {
+      this.el.statusBanner.classList.add('hidden');
+    }, 4500);
+  }
+
+  bindEvents() {
+    this.engine.onStateChange = (playing) => {
+      this.el.playBtn.textContent = playing ? '⏸ 暫停' : '▶ 開始播放';
+      this.el.playBtn.classList.toggle('playing', playing);
+    };
+
+    this.engine.onProgress = (info) => this.renderProgress(info);
+
+    this.el.demoSelect.addEventListener('change', (e) => {
+      try {
+        const xml = e.target.value === 'satb' ? DEMO_SATB_XML : DEMO_MELODY_XML;
+        this.loadScore(parseMusicXML(xml));
+        this.showStatus('已切換示範樂譜');
+      } catch (err) {
+        this.showStatus(err.message, true);
+      }
+    });
+
+    this.el.fileInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const name = file.name;
+        let parsed;
+        if (/\.(mid|midi)$/i.test(name)) {
+          const buf = await file.arrayBuffer();
+          parsed = parseMidi(buf, name);
+        } else {
+          const text = await file.text();
+          parsed = parseMusicXML(text, name.replace(/\.(musicxml|xml)$/i, ''));
+        }
+        this.loadScore(parsed);
+        this.showStatus(`已載入「${parsed.title}」（${parsed.measures.length} 小節）`);
+      } catch (err) {
+        this.showStatus(err.message || '匯入失敗', true);
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    this.el.exportMidiBtn.addEventListener('click', () => {
+      if (!this.score) return;
+      const blob = exportScoreToMidiBlob(this.score, {
+        bpm: this.engine.bpm,
+        transpose: this.engine.transpose,
+        chordBackingEnabled: this.engine.chordBackingEnabled,
+        chordVolume: this.engine.chordVolume,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${this.score.title || 'singphony'}.mid`;
+      a.click();
+      URL.revokeObjectURL(url);
+      this.showStatus('已匯出標準 MIDI 檔案');
+    });
+
+    this.el.playBtn.addEventListener('click', () => this.engine.play());
+    this.el.stopBtn.addEventListener('click', () => this.engine.stop());
+    this.el.rewindBtn.addEventListener('click', () => {
+      const target = this.engine.loopEnabled ? this.engine.loopStartMeasure : 0;
+      this.engine.seekToMeasure(target);
+    });
+
+    this.el.countInBtn.addEventListener('click', () => {
+      this.engine.countInEnabled = !this.engine.countInEnabled;
+      this.el.countInBtn.classList.toggle('active', this.engine.countInEnabled);
+      this.el.countInBtn.setAttribute('aria-pressed', String(this.engine.countInEnabled));
+    });
+
+    this.el.metronomeBtn.addEventListener('click', () => {
+      this.engine.metronomeEnabled = !this.engine.metronomeEnabled;
+      this.el.metronomeBtn.classList.toggle('active', this.engine.metronomeEnabled);
+      this.el.metronomeBtn.setAttribute('aria-pressed', String(this.engine.metronomeEnabled));
+    });
+
+    this.el.loopToggleBtn.addEventListener('click', () => this.setLoopEnabled(!this.engine.loopEnabled));
+
+    this.el.bpmSlider.addEventListener('input', (e) => this.updateBpm(Number(e.target.value)));
+    document.querySelectorAll('[data-bpm-delta]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.updateBpm(this.engine.bpm + Number(btn.dataset.bpmDelta));
+      });
+    });
+    this.el.resetTempoBtn.addEventListener('click', () => {
+      this.updateBpm(this.score?.defaultBpm || 72);
+    });
+
+    this.el.transposeSlider.addEventListener('input', (e) => this.updateTranspose(Number(e.target.value)));
+    document.querySelectorAll('[data-transpose-delta]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.updateTranspose(this.engine.transpose + Number(btn.dataset.transposeDelta));
+      });
+    });
+
+    this.el.loopStartInput.addEventListener('change', () => this.applyLoopInputs());
+    this.el.loopEndInput.addEventListener('change', () => this.applyLoopInputs());
+
+    this.el.pickLoopBtn.addEventListener('click', () => {
+      this.pickLoopStep = this.pickLoopStep === 0 ? 1 : 0;
+      this.updatePickLoopUI();
+    });
+
+    this.el.clearLoopBtn.addEventListener('click', () => {
+      if (!this.score) return;
+      this.pickLoopStep = 0;
+      this.updatePickLoopUI();
+      this.engine.setLoopRange(0, this.score.measures.length - 1);
+      this.setLoopEnabled(false);
+      this.syncLoopInputs();
+      this.renderMeasureGrid();
+    });
+
+    this.el.chordBackingToggle.addEventListener('click', () => {
+      this.engine.chordBackingEnabled = !this.engine.chordBackingEnabled;
+      this.el.chordBackingToggle.classList.toggle('active', this.engine.chordBackingEnabled);
+      this.el.chordBackingToggle.textContent = this.engine.chordBackingEnabled ? '開啟中' : '已關閉';
+      this.el.chordBackingToggle.setAttribute('aria-pressed', String(this.engine.chordBackingEnabled));
+    });
+
+    this.el.chordPatternSelect.addEventListener('change', (e) => {
+      this.engine.chordPattern = e.target.value;
+    });
+
+    this.el.chordVolSlider.addEventListener('input', (e) => {
+      const pct = Number(e.target.value);
+      this.engine.chordVolume = pct / 100;
+      this.el.chordVolValue.textContent = `${pct}%`;
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+        e.preventDefault();
+        this.engine.play();
+      }
+    });
+  }
+
+  loadScore(score) {
+    this.score = score;
+    this.keyInfo = inferChordsForScore(score);
+    this.engine.setScore(score);
+    this.engine.setTranspose(0);
+    this.engine.setLoopRange(0, Math.max(0, score.measures.length - 1));
+    this.setLoopEnabled(false);
+    this.pickLoopStep = 0;
+    this.lastActiveMeasureIdx = -1;
+
+    this.el.scoreTitle.textContent = score.title;
+    this.el.scoreSubtitle.textContent = score.subtitle;
+    this.el.totalMeasuresLabel.textContent = String(score.measures.length);
+    this.el.loopStartInput.max = String(score.measures.length);
+    this.el.loopEndInput.max = String(score.measures.length);
+
+    this.updateBpm(score.defaultBpm);
+    this.updateTranspose(0);
+    this.syncLoopInputs();
+    this.updatePickLoopUI();
+    this.renderParts();
+    this.renderMeasureGrid();
+    this.renderChordSourceHint();
+    this.renderProgress({
+      isCountIn: false,
+      beat: 0,
+      measure: score.measures[0],
+      beatInMeasure: 1,
+      vocalNote: null,
+      lyric: '',
+    });
+  }
+
+  updateBpm(val) {
+    this.engine.setBpm(val);
+    this.el.bpmValue.textContent = String(this.engine.bpm);
+    this.el.bpmSlider.value = String(this.engine.bpm);
+  }
+
+  updateTranspose(val) {
+    this.engine.setTranspose(val);
+    const t = this.engine.transpose;
+    this.el.transposeValue.textContent = t === 0 ? '0 半音' : `${t > 0 ? '+' : ''}${t} 半音`;
+    this.el.transposeSlider.value = String(t);
+
+    if (this.score) {
+      const baseRoot = keyFifthsToRootPc(this.score.keyFifths, this.score.keyMode);
+      const keyLabel = pcToName(baseRoot + t, this.score.keyFifths < 0) + (this.score.keyMode === 'minor' ? 'm' : '');
+      this.el.guideKey.textContent = `調性：${keyLabel}`;
+      this.renderMeasureGrid();
+      this.engine.emitProgress(this.engine.getCurrentBeat());
+    }
+  }
+
+  setLoopEnabled(enabled) {
+    this.engine.loopEnabled = enabled;
+    this.el.loopToggleBtn.classList.toggle('active', enabled);
+    this.el.loopToggleBtn.textContent = `A-B 循環：${enabled ? '開' : '關'}`;
+    this.el.loopToggleBtn.setAttribute('aria-pressed', String(enabled));
+    this.renderMeasureGrid();
+  }
+
+  applyLoopInputs() {
+    if (!this.score) return;
+    const max = this.score.measures.length;
+    let a = Math.max(1, Math.min(max, parseInt(this.el.loopStartInput.value, 10) || 1));
+    let b = Math.max(a, Math.min(max, parseInt(this.el.loopEndInput.value, 10) || a));
+    this.engine.setLoopRange(a - 1, b - 1);
+    this.syncLoopInputs();
+    this.setLoopEnabled(true);
+  }
+
+  syncLoopInputs() {
+    this.el.loopStartInput.value = String(this.engine.loopStartMeasure + 1);
+    this.el.loopEndInput.value = String(this.engine.loopEndMeasure + 1);
+  }
+
+  updatePickLoopUI() {
+    this.el.pickLoopBtn.classList.toggle('active', this.pickLoopStep > 0);
+    if (this.pickLoopStep === 1) {
+      this.el.pickLoopBtn.textContent = '請點起點 (A)';
+      this.el.loopHint.textContent = '請點擊下方要作為「起點 (A)」的小節。';
+    } else if (this.pickLoopStep === 2) {
+      this.el.pickLoopBtn.textContent = '請點終點 (B)';
+      this.el.loopHint.textContent = '請再點擊要作為「終點 (B)」的小節。';
+    } else {
+      this.el.pickLoopBtn.textContent = '點選設 A-B';
+      this.el.loopHint.textContent = '點擊下方小節可直接跳轉；開啟「點選設 A-B」後依序點擊兩個小節即可快速框選練習段。';
+    }
+  }
+
+  renderChordSourceHint() {
+    if (!this.keyInfo) return;
+    const { keyName, scoreChordCount, autoChordCount } = this.keyInfo;
+    if (scoreChordCount > 0 && autoChordCount === 0) {
+      this.el.chordSourceHint.textContent = `偵測調性：${keyName} · 使用樂譜內建和弦標記（共 ${scoreChordCount} 小節）。`;
+    } else {
+      this.el.chordSourceHint.textContent = `偵測調性：${keyName} · 已自動依旋律音高與拍點推算簡易和弦進行（${autoChordCount} 小節）。`;
+    }
+  }
+
+  renderMeasureGrid() {
+    if (!this.score) return;
+    const preferFlat = this.score.keyFifths < 0;
+    const frag = document.createDocumentFragment();
+
+    this.score.measures.forEach((m, idx) => {
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'measure-cell';
+      cell.dataset.index = String(idx);
+
+      const inLoop =
+        this.engine.loopEnabled &&
+        idx >= this.engine.loopStartMeasure &&
+        idx <= this.engine.loopEndMeasure;
+      const isEdge =
+        this.engine.loopEnabled &&
+        (idx === this.engine.loopStartMeasure || idx === this.engine.loopEndMeasure);
+
+      if (inLoop) cell.classList.add('in-loop');
+      if (isEdge) cell.classList.add('loop-edge');
+      if (idx === this.lastActiveMeasureIdx) cell.classList.add('playing');
+
+      const chordsList = m.chords?.length ? m.chords : m.chord ? [m.chord] : [];
+      const chordText = chordsList.length
+        ? chordsList.map((c) => formatTransposedChord(c, this.engine.transpose, preferFlat)).join(' ')
+        : '—';
+      cell.innerHTML = `<span class="m-num">M${m.number}</span><span class="m-chord">${chordText}</span>`;
+
+      cell.addEventListener('click', () => this.handleMeasureClick(idx));
+      frag.appendChild(cell);
+    });
+
+    this.el.measureGrid.innerHTML = '';
+    this.el.measureGrid.appendChild(frag);
+  }
+
+  handleMeasureClick(idx) {
+    if (this.pickLoopStep === 1) {
+      this.tempLoopA = idx;
+      this.pickLoopStep = 2;
+      this.updatePickLoopUI();
+      return;
+    }
+    if (this.pickLoopStep === 2) {
+      const a = Math.min(this.tempLoopA, idx);
+      const b = Math.max(this.tempLoopA, idx);
+      this.engine.setLoopRange(a, b);
+      this.syncLoopInputs();
+      this.pickLoopStep = 0;
+      this.updatePickLoopUI();
+      this.setLoopEnabled(true);
+      this.engine.seekToMeasure(a);
+      return;
+    }
+
+    this.engine.seekToMeasure(idx);
+  }
+
+  renderParts() {
+    if (!this.score) return;
+    this.el.partCountBadge.textContent = `${this.score.parts.length} 軌`;
+    const frag = document.createDocumentFragment();
+
+    this.score.parts.forEach((part) => {
+      const card = document.createElement('div');
+      card.className = 'part-item';
+
+      const top = document.createElement('div');
+      top.className = 'part-top';
+
+      const nameWrap = document.createElement('div');
+      nameWrap.className = 'part-name-wrap';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'part-name';
+      nameEl.textContent = part.name;
+
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'rename-btn';
+      renameBtn.textContent = '✎';
+      renameBtn.title = '自訂聲部名稱';
+      renameBtn.addEventListener('click', () => {
+        const next = window.prompt('請輸入聲部名稱：', part.name);
+        if (next && next.trim()) {
+          part.name = next.trim();
+          this.renderParts();
+        }
+      });
+
+      const metaEl = document.createElement('div');
+      metaEl.className = 'part-meta';
+      const clefLabel =
+        part.stavesCount >= 2
+          ? '雙行譜表'
+          : part.clefSign === 'F'
+          ? '低音譜號'
+          : part.clefOctaveChange === -1
+          ? '高音降八度 (8vb)'
+          : '高音譜號';
+      if (part.notes.length > 0) {
+        let minM = 127;
+        let maxM = 0;
+        part.notes.forEach((n) => {
+          if (n.midi < minM) minM = n.midi;
+          if (n.midi > maxM) maxM = n.midi;
+        });
+        metaEl.textContent = `${clefLabel} · ${formatMidiNote(minM)}–${formatMidiNote(maxM)} (${part.notes.length} 音)`;
+      } else {
+        metaEl.textContent = `${clefLabel} · 此頁為休止`;
+      }
+
+      const nameTitleRow = document.createElement('div');
+      nameTitleRow.className = 'part-title-row';
+      nameTitleRow.append(nameEl, renameBtn);
+      nameWrap.append(nameTitleRow, metaEl);
+
+      const btns = document.createElement('div');
+      btns.className = 'part-buttons';
+
+      const roleBtn = document.createElement('button');
+      roleBtn.type = 'button';
+      roleBtn.className = `mini-btn ${part.role === 'vocal' ? 'role-vocal' : 'role-piano'}`;
+      roleBtn.textContent = part.role === 'vocal' ? '人聲 Vocal' : '鋼琴 Piano';
+      roleBtn.title = '點擊切換人聲或鋼琴音色';
+      roleBtn.addEventListener('click', () => {
+        part.role = part.role === 'vocal' ? 'piano' : 'vocal';
+        this.renderParts();
+      });
+
+      const soloBtn = document.createElement('button');
+      soloBtn.type = 'button';
+      soloBtn.className = `mini-btn ${part.solo ? 'solo-on' : ''}`;
+      soloBtn.textContent = 'Solo';
+      soloBtn.addEventListener('click', () => {
+        part.solo = !part.solo;
+        this.renderParts();
+      });
+
+      const muteBtn = document.createElement('button');
+      muteBtn.type = 'button';
+      muteBtn.className = `mini-btn ${part.muted ? 'mute-on' : ''}`;
+      muteBtn.textContent = 'Mute';
+      muteBtn.addEventListener('click', () => {
+        part.muted = !part.muted;
+        this.renderParts();
+      });
+
+      btns.append(roleBtn, soloBtn, muteBtn);
+      top.append(nameWrap, btns);
+
+      const volRow = document.createElement('div');
+      volRow.className = 'part-vol-row';
+
+      const volSlider = document.createElement('input');
+      volSlider.type = 'range';
+      volSlider.min = '0';
+      volSlider.max = '100';
+      volSlider.value = String(Math.round(part.volume * 100));
+
+      const volVal = document.createElement('span');
+      volVal.className = 'part-vol-val';
+      volVal.textContent = `${volSlider.value}%`;
+
+      volSlider.addEventListener('input', (e) => {
+        const pct = Number(e.target.value);
+        part.volume = pct / 100;
+        volVal.textContent = `${pct}%`;
+      });
+
+      volRow.append(volSlider, volVal);
+      card.append(top, volRow);
+      frag.appendChild(card);
+    });
+
+    this.el.partsList.innerHTML = '';
+    this.el.partsList.appendChild(frag);
+  }
+
+  renderProgress({ isCountIn, measure, beatInMeasure, activeChord, vocalNote, lyric }) {
+    if (!measure) return;
+
+    this.el.currentMeasureLabel.textContent = `M${measure.number}`;
+    this.el.timeSigBadge.textContent = `${measure.beats}/${measure.beatType}`;
+
+    // Beat dots
+    const totalDots = Math.max(1, Math.min(12, measure.beats));
+    if (this.el.beatDots.children.length !== totalDots) {
+      this.el.beatDots.innerHTML = '';
+      for (let i = 1; i <= totalDots; i++) {
+        const dot = document.createElement('span');
+        dot.className = `beat-dot${i === 1 ? ' accent' : ''}`;
+        this.el.beatDots.appendChild(dot);
+      }
+    }
+    Array.from(this.el.beatDots.children).forEach((dot, idx) => {
+      dot.classList.toggle('active', idx + 1 === beatInMeasure);
+    });
+
+    // Singing Guide Note & Chord
+    const preferFlat = this.score.keyFifths < 0;
+    const t = this.engine.transpose;
+    if (isCountIn) {
+      this.el.guideNote.textContent = `預備 ${beatInMeasure}`;
+      this.el.guideSolfege.textContent = '準備開唱';
+    } else if (vocalNote) {
+      const actualMidi = vocalNote.midi + t;
+      const tonicPc = (keyFifthsToRootPc(this.score.keyFifths, this.score.keyMode) + t + 120) % 12;
+      const deg = ((actualMidi % 12) - tonicPc + 12) % 12;
+      this.el.guideNote.textContent = formatMidiNote(actualMidi);
+      this.el.guideSolfege.textContent = `唱名：${SOLFEGE_MOVABLE[deg]}`;
+    } else {
+      this.el.guideNote.textContent = '—';
+      this.el.guideSolfege.textContent = '休止 / 間奏';
+    }
+
+    this.el.guideChord.textContent = formatTransposedChord(activeChord || measure.chord, t, preferFlat);
+
+    if (lyric) {
+      this.el.guideLyric.textContent = lyric;
+      this.el.guideLyric.classList.remove('hidden');
+    } else {
+      this.el.guideLyric.classList.add('hidden');
+    }
+
+    // Highlight active measure cell
+    if (measure.index !== this.lastActiveMeasureIdx) {
+      const prevCell = this.el.measureGrid.querySelector('.measure-cell.playing');
+      prevCell?.classList.remove('playing');
+      const nextCell = this.el.measureGrid.querySelector(`.measure-cell[data-index="${measure.index}"]`);
+      if (nextCell) {
+        nextCell.classList.add('playing');
+        if (this.engine.isPlaying) {
+          nextCell.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      }
+      this.lastActiveMeasureIdx = measure.index;
+    }
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  new SingphonyApp();
+});

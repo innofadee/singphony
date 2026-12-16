@@ -1,0 +1,392 @@
+const STEP_TO_SEMITONE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+
+const KIND_MAP = {
+  major: '',
+  minor: 'm',
+  dominant: '7',
+  'major-seventh': 'maj7',
+  'minor-seventh': 'm7',
+  diminished: 'dim',
+  'diminished-seventh': 'dim7',
+  'half-diminished': 'm7b5',
+  augmented: 'aug',
+  'suspended-fourth': 'sus4',
+  'suspended-second': 'sus2',
+  power: '5',
+};
+
+function stepAlterToPc(step, alter = 0) {
+  const base = STEP_TO_SEMITONE[step] ?? 0;
+  return ((base + alter) % 12 + 12) % 12;
+}
+
+function pcToName(pc, preferFlat = false) {
+  const sharpNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const flatNames = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+  const idx = ((pc % 12) + 12) % 12;
+  return preferFlat ? flatNames[idx] : sharpNames[idx];
+}
+
+function parseHarmonyNode(harmonyEl, preferFlat) {
+  const rootStep = harmonyEl.querySelector('root > root-step')?.textContent?.trim();
+  if (!rootStep) return null;
+  const rootAlter = parseInt(harmonyEl.querySelector('root > root-alter')?.textContent || '0', 10) || 0;
+  const rootPc = stepAlterToPc(rootStep, rootAlter);
+
+  const kindRaw = harmonyEl.querySelector('kind')?.textContent?.trim() || 'major';
+  const quality = KIND_MAP[kindRaw] ?? '';
+
+  const bassStep = harmonyEl.querySelector('bass > bass-step')?.textContent?.trim();
+  let bassPc = null;
+  let bassText = '';
+  if (bassStep) {
+    const bassAlter = parseInt(harmonyEl.querySelector('bass > bass-alter')?.textContent || '0', 10) || 0;
+    bassPc = stepAlterToPc(bassStep, bassAlter);
+    bassText = '/' + pcToName(bassPc, preferFlat || bassAlter < 0);
+  }
+
+  const label = pcToName(rootPc, preferFlat || rootAlter < 0) + quality + bassText;
+  return { rootPc, quality, bassPc, label };
+}
+
+function classifyPartRole(name, stavesCount, hasPolyphony, hasLyrics) {
+  const lower = (name || '').toLowerCase();
+  if (/(piano|pno|accomp|keyboard|kbd|organ|guitar|gtr|harp|strings|bass\s*line|伴奏|鋼琴)/.test(lower)) {
+    return 'piano';
+  }
+  if (/(soprano|alto|tenor|bass|vocal|voice|choir|melody|lead|solo|sing|主唱|人聲|女高|女低|男高|男低)/.test(lower)) {
+    return 'vocal';
+  }
+  if (stavesCount >= 2) return 'piano';
+  if (hasLyrics) return 'vocal';
+  if (hasPolyphony) return 'piano';
+  return 'vocal';
+}
+
+function isGenericPartName(name) {
+  const n = (name || '').trim().toLowerCase();
+  return !n || /^(voice|vocal|melody|part\s*\d*|staff\s*\d*|聲部\s*\d*)$/.test(n);
+}
+
+function assignSmartPartNames(parts) {
+  const vocalParts = parts.filter((p) => p.role === 'vocal');
+  const genericVocals = vocalParts.filter((p) => isGenericPartName(p.name));
+
+  // If OMR labeled multiple vocal parts generically (e.g. "Voice", "Voice", "Voice")
+  if (genericVocals.length >= 2 || (vocalParts.length >= 2 && new Set(vocalParts.map((p) => p.name)).size < vocalParts.length)) {
+    const remaining = [];
+    vocalParts.forEach((p) => {
+      if (!isGenericPartName(p.name) && vocalParts.filter((x) => x.name === p.name).length === 1) return;
+      if (p.clefSign === 'G' && p.clefOctaveChange === -1) {
+        p.name = 'Tenor (男高音)';
+      } else if (p.clefSign === 'F') {
+        p.name = 'Bass (男低音)';
+      } else {
+        remaining.push(p);
+      }
+    });
+
+    const trebleLabels =
+      remaining.length === 1
+        ? ['Soprano / Melody (女高音)']
+        : remaining.length === 2
+        ? ['Soprano (女高音)', 'Alto (女低音)']
+        : remaining.length === 3
+        ? ['Soprano (女高音)', 'Alto (女低音)', 'Tenor (男高音)']
+        : remaining.length === 4
+        ? ['Soprano (女高音)', 'Alto (女低音)', 'Tenor (男高音)', 'Bass (男低音)']
+        : remaining.map((_, i) => `Vocal ${i + 1}`);
+
+    remaining.forEach((p, idx) => {
+      p.name = trebleLabels[idx] || `Vocal ${idx + 1}`;
+    });
+  } else if (vocalParts.length === 1 && isGenericPartName(vocalParts[0].name)) {
+    vocalParts[0].name = '主唱旋律 (Voice)';
+  }
+
+  parts.forEach((p) => {
+    if (p.role === 'piano' && /^piano$/i.test(p.name.trim())) {
+      p.name = 'Piano (鋼琴伴奏)';
+    }
+  });
+}
+
+export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(xmlText, 'application/xml');
+  if (doc.querySelector('parsererror')) {
+    throw new Error('MusicXML 格式解析失敗，請確認檔案是否為有效的 .musicxml / .xml');
+  }
+
+  const scoreRoot = doc.querySelector('score-partwise');
+  if (!scoreRoot) {
+    throw new Error('目前僅支援 score-partwise 格式的 MusicXML');
+  }
+
+  const workTitle =
+    scoreRoot.querySelector('work > work-title')?.textContent?.trim() ||
+    scoreRoot.querySelector('movement-title')?.textContent?.trim() ||
+    fallbackTitle;
+
+  const partNames = new Map();
+  scoreRoot.querySelectorAll('part-list > score-part').forEach((sp, idx) => {
+    const id = sp.getAttribute('id') || `P${idx + 1}`;
+    const name =
+      sp.querySelector('part-name')?.textContent?.trim() ||
+      sp.querySelector('part-abbreviation')?.textContent?.trim() ||
+      `聲部 ${idx + 1}`;
+    partNames.set(id, name);
+  });
+
+  const partEls = Array.from(scoreRoot.querySelectorAll(':scope > part'));
+  if (partEls.length === 0) {
+    throw new Error('樂譜中沒有任何聲部資料');
+  }
+
+  // First pass: collect measure boundaries & durations across all parts
+  const measureMeta = [];
+  let globalDefaultBpm = null;
+
+  partEls.forEach((partEl, pIdx) => {
+    const measures = Array.from(partEl.querySelectorAll(':scope > measure'));
+    let divisions = 1;
+    let beats = 4;
+    let beatType = 4;
+    let keyFifths = 0;
+    let keyMode = 'major';
+
+    measures.forEach((mEl, mIdx) => {
+      if (!measureMeta[mIdx]) {
+        measureMeta[mIdx] = {
+          index: mIdx,
+          number: mEl.getAttribute('number') || String(mIdx + 1),
+          beats,
+          beatType,
+          keyFifths,
+          keyMode,
+          durationBeats: 0,
+          chord: null,
+          chords: [],
+          chordSource: null,
+        };
+      }
+
+      const attr = mEl.querySelector(':scope > attributes');
+      if (attr) {
+        const divEl = attr.querySelector('divisions');
+        if (divEl) divisions = Math.max(1, parseFloat(divEl.textContent) || 1);
+        const timeEl = attr.querySelector('time');
+        if (timeEl) {
+          beats = parseInt(timeEl.querySelector('beats')?.textContent || '4', 10) || 4;
+          beatType = parseInt(timeEl.querySelector('beat-type')?.textContent || '4', 10) || 4;
+        }
+        const keyEl = attr.querySelector('key');
+        if (keyEl) {
+          keyFifths = parseInt(keyEl.querySelector('fifths')?.textContent || '0', 10) || 0;
+          keyMode = keyEl.querySelector('mode')?.textContent?.trim() === 'minor' ? 'minor' : 'major';
+        }
+      }
+
+      if (pIdx === 0) {
+        measureMeta[mIdx].beats = beats;
+        measureMeta[mIdx].beatType = beatType;
+        measureMeta[mIdx].keyFifths = keyFifths;
+        measureMeta[mIdx].keyMode = keyMode;
+      }
+
+      // Check tempo
+      if (globalDefaultBpm === null) {
+        const soundTempo = mEl.querySelector('sound[tempo]');
+        const metroEl = mEl.querySelector('direction metronome > per-minute');
+        const tVal = soundTempo
+          ? parseFloat(soundTempo.getAttribute('tempo'))
+          : metroEl
+          ? parseFloat(metroEl.textContent)
+          : NaN;
+        if (Number.isFinite(tVal) && tVal >= 25 && tVal <= 280) {
+          globalDefaultBpm = Math.round(tVal);
+        }
+      }
+
+      // Compute measure cursor span in quarter-note beats
+      let cursor = 0;
+      let maxCursor = 0;
+      Array.from(mEl.children).forEach((child) => {
+        if (child.tagName === 'note') {
+          if (child.querySelector('chord')) return;
+          const dur = parseFloat(child.querySelector('duration')?.textContent || '0') || 0;
+          cursor += dur / divisions;
+          if (cursor > maxCursor) maxCursor = cursor;
+        } else if (child.tagName === 'forward') {
+          const dur = parseFloat(child.querySelector('duration')?.textContent || '0') || 0;
+          cursor += dur / divisions;
+          if (cursor > maxCursor) maxCursor = cursor;
+        } else if (child.tagName === 'backup') {
+          const dur = parseFloat(child.querySelector('duration')?.textContent || '0') || 0;
+          cursor = Math.max(0, cursor - dur / divisions);
+        } else if (child.tagName === 'harmony') {
+          const parsedChord = parseHarmonyNode(child, keyFifths < 0);
+          if (parsedChord) {
+            const offsetRaw = parseFloat(child.querySelector('offset')?.textContent || '0') || 0;
+            const beatOffset = Math.max(0, cursor + offsetRaw / divisions);
+            const entry = { ...parsedChord, beatOffset };
+            if (!measureMeta[mIdx].chords.some((c) => Math.abs(c.beatOffset - beatOffset) < 0.05)) {
+              measureMeta[mIdx].chords.push(entry);
+              measureMeta[mIdx].chords.sort((a, b) => a.beatOffset - b.beatOffset);
+              measureMeta[mIdx].chord = measureMeta[mIdx].chords[0];
+              measureMeta[mIdx].chordSource = 'score';
+            }
+          }
+        }
+      });
+
+      const nominal = beats * (4 / beatType);
+      const span = maxCursor > 0 ? maxCursor : nominal;
+      if (span > measureMeta[mIdx].durationBeats) {
+        measureMeta[mIdx].durationBeats = span;
+      }
+    });
+  });
+
+  // Compute cumulative startBeat for every measure
+  let runningBeat = 0;
+  measureMeta.forEach((m) => {
+    m.startBeat = runningBeat;
+    if (m.durationBeats <= 0) m.durationBeats = m.beats * (4 / m.beatType);
+    runningBeat += m.durationBeats;
+  });
+
+  // Second pass: extract notes per part
+  const parts = partEls.map((partEl, pIdx) => {
+    const id = partEl.getAttribute('id') || `P${pIdx + 1}`;
+    const name = partNames.get(id) || `聲部 ${pIdx + 1}`;
+    const measures = Array.from(partEl.querySelectorAll(':scope > measure'));
+
+    let divisions = 1;
+    let stavesCount = 1;
+    let clefSign = 'G';
+    let clefOctaveChange = 0;
+    let hasLyrics = false;
+    let hasPolyphony = false;
+    const notes = [];
+    const activeTies = new Map(); // midi -> note object
+
+    measures.forEach((mEl, mIdx) => {
+      const mStart = measureMeta[mIdx]?.startBeat ?? 0;
+      const attr = mEl.querySelector(':scope > attributes');
+      if (attr) {
+        const divEl = attr.querySelector('divisions');
+        if (divEl) divisions = Math.max(1, parseFloat(divEl.textContent) || 1);
+        const stavesEl = attr.querySelector('staves');
+        if (stavesEl) stavesCount = Math.max(stavesCount, parseInt(stavesEl.textContent, 10) || 1);
+        if (mIdx === 0) {
+          const clefEl = attr.querySelector('clef');
+          if (clefEl) {
+            clefSign = clefEl.querySelector('sign')?.textContent?.trim() || 'G';
+            clefOctaveChange = parseInt(clefEl.querySelector('clef-octave-change')?.textContent || '0', 10) || 0;
+          }
+        }
+      }
+
+      let cursor = 0;
+      let lastNonChordOffset = 0;
+
+      Array.from(mEl.children).forEach((child) => {
+        if (child.tagName === 'forward') {
+          const dur = parseFloat(child.querySelector('duration')?.textContent || '0') || 0;
+          cursor += dur / divisions;
+          return;
+        }
+        if (child.tagName === 'backup') {
+          const dur = parseFloat(child.querySelector('duration')?.textContent || '0') || 0;
+          cursor = Math.max(0, cursor - dur / divisions);
+          return;
+        }
+        if (child.tagName !== 'note') return;
+
+        const isChord = Boolean(child.querySelector('chord'));
+        if (isChord) hasPolyphony = true;
+
+        const durRaw = parseFloat(child.querySelector('duration')?.textContent || '0') || 0;
+        const durBeats = durRaw / divisions;
+        const noteStartOffset = isChord ? lastNonChordOffset : cursor;
+        if (!isChord) {
+          lastNonChordOffset = cursor;
+          cursor += durBeats;
+        }
+
+        if (child.querySelector('rest')) return;
+        if (child.querySelector('grace')) return;
+
+        const pitchEl = child.querySelector('pitch');
+        if (!pitchEl) return;
+
+        const step = pitchEl.querySelector('step')?.textContent?.trim();
+        const alter = parseInt(pitchEl.querySelector('alter')?.textContent || '0', 10) || 0;
+        const octave = parseInt(pitchEl.querySelector('octave')?.textContent || '4', 10);
+        if (!step || !Number.isFinite(octave)) return;
+
+        const midi = (octave + 1) * 12 + (STEP_TO_SEMITONE[step] ?? 0) + alter;
+        if (midi < 0 || midi > 127) return;
+
+        const lyricText = child.querySelector('lyric > text')?.textContent?.trim() || '';
+        if (lyricText) hasLyrics = true;
+
+        const tieEls = Array.from(child.querySelectorAll('tie'));
+        const hasTieStop = tieEls.some((t) => t.getAttribute('type') === 'stop');
+        const hasTieStart = tieEls.some((t) => t.getAttribute('type') === 'start');
+
+        if (hasTieStop && activeTies.has(midi)) {
+          const prevNote = activeTies.get(midi);
+          prevNote.durationBeats += durBeats;
+          if (!hasTieStart) {
+            activeTies.delete(midi);
+          }
+          return;
+        }
+
+        const noteObj = {
+          midi,
+          startBeat: mStart + noteStartOffset,
+          durationBeats: Math.max(0.05, durBeats),
+          velocity: 0.85,
+          lyric: lyricText || undefined,
+          measureIndex: mIdx,
+        };
+        notes.push(noteObj);
+
+        if (hasTieStart) {
+          activeTies.set(midi, noteObj);
+        }
+      });
+    });
+
+    const role = classifyPartRole(name, stavesCount, hasPolyphony, hasLyrics);
+    return {
+      id,
+      name,
+      role,
+      clefSign,
+      clefOctaveChange,
+      stavesCount,
+      volume: 1.0,
+      muted: false,
+      solo: false,
+      notes,
+    };
+  });
+
+  assignSmartPartNames(parts);
+
+  const firstM = measureMeta[0] || { keyFifths: 0, keyMode: 'major' };
+  return {
+    title: workTitle,
+    subtitle: `${parts.length} 聲部 · ${measureMeta.length} 小節`,
+    defaultBpm: globalDefaultBpm || 72,
+    keyFifths: firstM.keyFifths,
+    keyMode: firstM.keyMode,
+    totalBeats: runningBeat,
+    measures: measureMeta,
+    parts,
+  };
+}

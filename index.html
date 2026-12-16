@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Singphony</title>
+  <meta name="description" content="Sing along with any MusicXML or MIDI score — part mixer, auto chord backing, tempo control, and measure A-B loop." />
+  <meta name="author" content="innofadee" />
+
+  <meta name="theme-color" content="#0d0f17" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Singphony" />
+  <meta name="mobile-web-app-capable" content="yes" />
+
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-icon" src="./icons/icon.svg" alt="" width="28" height="28" />
+        <div>
+          <div class="brand-title">SINGPHONY <span class="badge">v0.1</span></div>
+          <div class="brand-sub">Vocal &amp; Score Practice PWA</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <select id="demoSelect" class="select-chip" aria-label="內建示範樂譜">
+          <option value="melody">示範：單旋律練唱</option>
+          <option value="satb">示範：SATB 四部合唱</option>
+        </select>
+
+        <label class="btn btn-primary" for="fileInput">
+          <span>匯入樂譜</span>
+          <input id="fileInput" type="file" accept=".musicxml,.xml,.mid,.midi" hidden />
+        </label>
+
+        <button id="exportMidiBtn" class="btn btn-ghost" type="button" title="匯出 MIDI 檔案">
+          匯出 MIDI
+        </button>
+      </div>
+    </header>
+
+    <!-- Status Banner -->
+    <div id="statusBanner" class="status-banner hidden" role="status"></div>
+
+    <!-- Hero: Now Playing & Singing Guide -->
+    <section class="card hero-card">
+      <div class="score-meta-row">
+        <div>
+          <h1 id="scoreTitle" class="score-title">載入中…</h1>
+          <div id="scoreSubtitle" class="score-subtitle">MusicXML / MIDI 練唱播放器</div>
+        </div>
+        <div class="measure-badge">
+          <span id="currentMeasureLabel">M1</span>
+          <span class="muted">/</span>
+          <span id="totalMeasuresLabel">1</span>
+        </div>
+      </div>
+
+      <div class="singing-guide">
+        <div class="guide-box">
+          <div class="guide-label">人聲導唱音高</div>
+          <div id="guideNote" class="guide-value accent-blue">—</div>
+          <div id="guideSolfege" class="guide-sub">等待播放</div>
+        </div>
+        <div class="guide-box">
+          <div class="guide-label">當前和弦</div>
+          <div id="guideChord" class="guide-value accent-violet">—</div>
+          <div id="guideKey" class="guide-sub">調性：C</div>
+        </div>
+      </div>
+
+      <div id="guideLyric" class="guide-lyric hidden"></div>
+
+      <div class="beat-row">
+        <div id="beatDots" class="beat-dots" aria-label="節拍指示"></div>
+        <div id="timeSigBadge" class="pill">4/4</div>
+      </div>
+
+      <!-- Transport Controls -->
+      <div class="transport-row">
+        <button id="rewindBtn" class="btn btn-icon" type="button" title="回到開頭 / A 點" aria-label="回到開頭">
+          ⏮
+        </button>
+        <button id="playBtn" class="btn btn-play" type="button">
+          ▶ 開始播放
+        </button>
+        <button id="stopBtn" class="btn btn-icon" type="button" title="停止" aria-label="停止">
+          ⏹
+        </button>
+      </div>
+
+      <div class="quick-toggles">
+        <button id="countInBtn" class="toggle-chip active" type="button" aria-pressed="true">
+          預備拍 (1 小節)
+        </button>
+        <button id="metronomeBtn" class="toggle-chip" type="button" aria-pressed="false">
+          節拍器聲響
+        </button>
+        <button id="loopToggleBtn" class="toggle-chip" type="button" aria-pressed="false">
+          A-B 循環：關
+        </button>
+      </div>
+    </section>
+
+    <!-- Tempo & Transpose -->
+    <section class="card">
+      <div class="card-head">
+        <h2>速度 (BPM) 與移調</h2>
+        <button id="resetTempoBtn" class="link-btn" type="button">重設原速</button>
+      </div>
+
+      <div class="control-group">
+        <div class="control-row">
+          <span class="control-label">BPM 速度</span>
+          <span id="bpmValue" class="control-number">72</span>
+        </div>
+        <div class="slider-with-steps">
+          <button class="step-btn" data-bpm-delta="-5" type="button">-5</button>
+          <button class="step-btn" data-bpm-delta="-1" type="button">-1</button>
+          <input id="bpmSlider" type="range" min="40" max="200" step="1" value="72" />
+          <button class="step-btn" data-bpm-delta="1" type="button">+1</button>
+          <button class="step-btn" data-bpm-delta="5" type="button">+5</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <div class="control-row">
+          <span class="control-label">移調 (符合個人音域)</span>
+          <span id="transposeValue" class="control-number">0 半音</span>
+        </div>
+        <div class="slider-with-steps">
+          <button class="step-btn" data-transpose-delta="-1" type="button">-1</button>
+          <input id="transposeSlider" type="range" min="-6" max="6" step="1" value="0" />
+          <button class="step-btn" data-transpose-delta="1" type="button">+1</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- A-B Measure Loop & Measure Grid -->
+    <section class="card">
+      <div class="card-head">
+        <h2>段落重複練習 (A-B Loop)</h2>
+        <div class="head-actions">
+          <button id="pickLoopBtn" class="chip-small" type="button">點選設 A-B</button>
+          <button id="clearLoopBtn" class="link-btn" type="button">清除</button>
+        </div>
+      </div>
+
+      <div class="loop-inputs">
+        <label class="loop-field">
+          <span>起點小節 (A)</span>
+          <input id="loopStartInput" type="number" min="1" value="1" />
+        </label>
+        <label class="loop-field">
+          <span>終點小節 (B)</span>
+          <input id="loopEndInput" type="number" min="1" value="4" />
+        </label>
+      </div>
+
+      <p class="hint-text" id="loopHint">點擊下方小節可直接跳轉；開啟「點選設 A-B」後依序點擊兩個小節即可快速框選練習段。</p>
+
+      <div id="measureGrid" class="measure-grid" aria-label="小節時間軸"></div>
+    </section>
+
+    <!-- Parts & Vocal / Piano Mixer -->
+    <section class="card">
+      <div class="card-head">
+        <h2>聲部混音 (人聲 / 鋼琴區分)</h2>
+        <span id="partCountBadge" class="pill">1 軌</span>
+      </div>
+      <div id="partsList" class="parts-list"></div>
+    </section>
+
+    <!-- Auto Chord Backing -->
+    <section class="card">
+      <div class="card-head">
+        <h2>自動簡單和弦伴奏</h2>
+        <button id="chordBackingToggle" class="toggle-chip active" type="button" aria-pressed="true">
+          開啟中
+        </button>
+      </div>
+
+      <div class="chord-controls">
+        <label class="chord-select-wrap">
+          <span>伴奏型態</span>
+          <select id="chordPatternSelect">
+            <option value="block">簡單柱狀和弦 (Block)</option>
+            <option value="pulse">鋼琴拍點 (Pulse)</option>
+            <option value="arp">分解琶音 (Arpeggio)</option>
+          </select>
+        </label>
+
+        <div class="control-group">
+          <div class="control-row">
+            <span class="control-label">和弦音量</span>
+            <span id="chordVolValue" class="control-number">65%</span>
+          </div>
+          <input id="chordVolSlider" type="range" min="0" max="100" step="1" value="65" />
+        </div>
+      </div>
+      <p id="chordSourceHint" class="hint-text"></p>
+    </section>
+
+    <footer class="footer">
+      Singphony · 支援 <code>.musicxml</code> / <code>.xml</code> / <code>.mid</code> 本地離線解析與播放
+    </footer>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

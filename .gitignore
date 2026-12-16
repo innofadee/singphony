@@ -6,3 +6,8 @@ dist/
 *.log
 __pycache__/
 .venv/
+samples/
+*.musicxml
+*.mxl
+*.mid
+*.midi
