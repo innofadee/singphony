@@ -214,6 +214,7 @@ class SingphonyApp {
     if (this.publicSongs.length > 0 && !this.score) {
       await this.openLibrarySong(this.publicSongs[0], false);
     } else if (this.publicSongs.length === 0) {
+      this.el.songDrawer.open = true;
       this.el.scoreTitle.textContent = '尚未有歌曲';
       this.el.scoreSubtitle.textContent = '請先於本機匯入樂譜並推上曲庫';
     }
@@ -313,7 +314,7 @@ class SingphonyApp {
     if (this.score) {
       const baseRoot = keyFifthsToRootPc(this.score.keyFifths, this.score.keyMode);
       const keyLabel = pcToName(baseRoot + t, this.score.keyFifths < 0) + (this.score.keyMode === 'minor' ? 'm' : '');
-      this.el.guideKey.textContent = `調性：${keyLabel}`;
+      this.el.guideKey.textContent = `${keyLabel}調`;
       this.renderMeasureGrid();
       this.engine.emitProgress(this.engine.getCurrentBeat());
     }
@@ -322,7 +323,7 @@ class SingphonyApp {
   setLoopEnabled(enabled) {
     this.engine.loopEnabled = enabled;
     this.el.loopToggleBtn.classList.toggle('active', enabled);
-    this.el.loopToggleBtn.textContent = `A-B 循環：${enabled ? '開' : '關'}`;
+    this.el.loopToggleBtn.textContent = `循環：${enabled ? '開' : '關'}`;
     this.el.loopToggleBtn.setAttribute('aria-pressed', String(enabled));
     this.updateLoopRangeBadge();
     this.renderMeasureGrid();
@@ -376,6 +377,7 @@ class SingphonyApp {
 
   updatePickLoopUI() {
     this.el.pickLoopBtn.classList.toggle('active', this.pickLoopStep > 0);
+    this.el.loopHint.classList.toggle('hidden', this.pickLoopStep === 0);
     if (this.pickLoopStep === 1) {
       this.el.pickLoopBtn.textContent = '請點起點 (A)';
       this.el.loopHint.textContent = '請點擊下方要作為「起點 (A)」的小節。';
@@ -384,7 +386,7 @@ class SingphonyApp {
       this.el.loopHint.textContent = '請再點擊要作為「終點 (B)」的小節。';
     } else {
       this.el.pickLoopBtn.textContent = '點兩格設 A-B';
-      this.el.loopHint.textContent = '點擊小節直接跳轉播放；帶有「🎤 進唱」表示人聲剛從休止進入，淡色格為前奏或休止。';
+      this.el.loopHint.textContent = '';
     }
   }
 
@@ -708,16 +710,16 @@ class SingphonyApp {
     const t = this.engine.transpose;
     if (isCountIn) {
       this.el.guideNote.textContent = `預備 ${beatInMeasure}`;
-      this.el.guideSolfege.textContent = '準備開唱';
+      this.el.guideSolfege.textContent = '';
     } else if (vocalNote) {
       const actualMidi = vocalNote.midi + t;
       const tonicPc = (keyFifthsToRootPc(this.score.keyFifths, this.score.keyMode) + t + 120) % 12;
       const deg = ((actualMidi % 12) - tonicPc + 12) % 12;
       this.el.guideNote.textContent = formatMidiNote(actualMidi);
-      this.el.guideSolfege.textContent = `唱名：${SOLFEGE_MOVABLE[deg]}`;
+      this.el.guideSolfege.textContent = SOLFEGE_MOVABLE[deg];
     } else {
       this.el.guideNote.textContent = '—';
-      this.el.guideSolfege.textContent = '休止 / 間奏';
+      this.el.guideSolfege.textContent = '';
     }
 
     this.el.guideChord.textContent = formatTransposedChord(activeChord || measure.chord, t, preferFlat);
