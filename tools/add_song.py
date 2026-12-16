@@ -20,6 +20,7 @@ INDEX_PATH = LIBRARY_DIR / 'index.json'
 
 sys.path.insert(0, str(ROOT_DIR / 'tools'))
 from omr_to_musicxml import CHORD_RE, build_harmony_element, run_omr_pipeline  # noqa: E402
+from visual_confirm import run_visual_confirmation  # noqa: E402
 
 
 def load_library() -> list[dict]:
@@ -49,18 +50,26 @@ def make_song_id(title: str, existing: set[str]) -> str:
     return cand
 
 
-def apply_terminal_clarifications(xml_text: str, clarifications: list[dict]) -> str:
-    if not clarifications:
-        return xml_text
+def apply_chord_decisions(
+    xml_text: str,
+    clarifications: list[dict],
+    decisions: dict[str, str],
+) -> tuple[str, int]:
+    """Insert confirmed chord <harmony> elements into MusicXML measures."""
+    if not clarifications or not decisions:
+        return xml_text, 0
     root = ET.fromstring(xml_text)
     part = root.find('.//part')
     if part is None:
-        return xml_text
+        return xml_text, 0
     measures = part.findall('measure')
     divisions = 4
+    applied = 0
 
-    print(f'\n發現 {len(clarifications)} 處低信心和弦位置（可直接輸入和弦如 Bb、或按 Enter 略過）：')
     for item in clarifications:
+        raw_chord = decisions.get(item['id'])
+        if not raw_chord:
+            continue
         m_idx = item['measureIndex']
         if not (0 <= m_idx < len(measures)):
             continue
@@ -69,15 +78,9 @@ def apply_terminal_clarifications(xml_text: str, clarifications: list[dict]) -> 
         if div_el is not None and div_el.text:
             divisions = max(1, int(float(div_el.text)))
 
-        cands = item.get('candidates') or []
-        hint = f"候選 {cands}" if cands else '無候選'
-        ans = input(f"  第 {item['measureNumber']} 小節 (OCR={item.get('ocrText')!r}, {hint}) -> ").strip()
-        if not ans:
-            continue
-        ans = ans.replace('♭', 'b').replace('♯', '#')
+        ans = raw_chord.strip().replace('♭', 'b').replace('♯', '#')
         match = CHORD_RE.match(ans)
         if not match:
-            print(f'    跳過：無法識別和弦格式 {ans!r}')
             continue
         offset_divs = int((item.get('beatOffset') or 0) * divisions)
         harm_el = build_harmony_element(match, offset_divs)
@@ -88,9 +91,31 @@ def apply_terminal_clarifications(xml_text: str, clarifications: list[dict]) -> 
             else:
                 break
         m_el.insert(insert_pos, harm_el)
-        print(f'    已套用 {ans}')
+        applied += 1
 
-    return ET.tostring(root, encoding='unicode', xml_declaration=True)
+    return ET.tostring(root, encoding='unicode', xml_declaration=True), applied
+
+
+def apply_terminal_clarifications(xml_text: str, clarifications: list[dict]) -> str:
+    if not clarifications:
+        return xml_text
+    decisions: dict[str, str] = {}
+    print(f'\n發現 {len(clarifications)} 處低信心和弦位置（可直接輸入和弦如 Bb、或按 Enter 略過）：')
+    for item in clarifications:
+        cands = item.get('candidates') or []
+        hint = f"候選 {cands}" if cands else '無候選'
+        ans = input(f"  第 {item['measureNumber']} 小節 (OCR={item.get('ocrText')!r}, {hint}) -> ").strip()
+        if not ans:
+            continue
+        normalized = ans.replace('♭', 'b').replace('♯', '#')
+        if not CHORD_RE.match(normalized):
+            print(f'    跳過：無法識別和弦格式 {ans!r}')
+            continue
+        decisions[item['id']] = normalized
+        print(f'    已套用 {normalized}')
+
+    updated, _ = apply_chord_decisions(xml_text, clarifications, decisions)
+    return updated
 
 
 def inspect_xml_stats(xml_text: str, fallback_title: str) -> tuple[str, int, int, int]:
@@ -119,6 +144,7 @@ def main() -> int:
     ap.add_argument('--title', help='Override song title')
     ap.add_argument('--push', action='store_true', help='Automatically git commit and push library/')
     ap.add_argument('--no-prompt', action='store_true', help='Skip interactive prompts')
+    ap.add_argument('--terminal-confirm', action='store_true', help='Use terminal text prompt instead of browser visual UI')
     args = ap.parse_args()
 
     in_paths = [Path(p).resolve() for p in args.files]
@@ -152,15 +178,28 @@ def main() -> int:
             detected_bpm = res['tempo']
             print(f"辨識完成：{res['pages_processed']} 頁，偵測速度={detected_bpm or '預設'}")
 
-    if clarifications and not args.no_prompt:
-        xml_text = apply_terminal_clarifications(xml_text, clarifications)
-
     default_title, bpm, parts_count, measures_count = inspect_xml_stats(xml_text, in_paths[0].stem)
     if detected_bpm:
         bpm = detected_bpm
 
-    title = (args.title or default_title).strip()
-    if not args.no_prompt and not args.title:
+    visual_title_override = None
+    if clarifications and not args.no_prompt:
+        if args.terminal_confirm:
+            xml_text = apply_terminal_clarifications(xml_text, clarifications)
+        else:
+            decisions, visual_title_override, fell_back = run_visual_confirmation(
+                clarifications,
+                default_title=args.title or default_title,
+                validate_chord=lambda c: bool(CHORD_RE.match(c)),
+            )
+            if fell_back:
+                xml_text = apply_terminal_clarifications(xml_text, clarifications)
+            else:
+                xml_text, applied_count = apply_chord_decisions(xml_text, clarifications, decisions)
+                print(f'已完成視覺確認，共套用 {applied_count} 處和弦。')
+
+    title = (args.title or visual_title_override or default_title).strip()
+    if not args.no_prompt and not args.title and not visual_title_override:
         entered = input(f'\n歌曲名稱 [{title}]（直接 Enter 沿用）：').strip()
         if entered:
             title = entered
