@@ -316,8 +316,9 @@ class SingphonyApp {
 
     if (this.score) {
       const baseRoot = keyFifthsToRootPc(this.score.keyFifths, this.score.keyMode);
-      const keyLabel = pcToName(baseRoot + t, this.score.keyFifths < 0) + (this.score.keyMode === 'minor' ? 'm' : '');
-      this.el.guideKey.textContent = `(${keyLabel}調)`;
+      const rootName = pcToName(baseRoot + t, this.score.keyFifths < 0);
+      const scaleText = this.score.keyMode === 'minor' ? `${rootName}小調` : `${rootName}大調`;
+      this.el.guideKey.textContent = `(${scaleText})`;
       this.renderMeasureGrid();
       this.engine.emitProgress(this.engine.getCurrentBeat());
     }

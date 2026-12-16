@@ -274,6 +274,12 @@ html, body {
   line-height: 1.2;
 }
 
+.guide-pill-scale {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
 .guide-pill-chord {
   font-size: 1.16rem;
 }

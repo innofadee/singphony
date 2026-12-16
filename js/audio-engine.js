@@ -620,8 +620,21 @@ export class AudioEngine {
         return (b.role === 'vocal' ? 1 : 0) - (a.role === 'vocal' ? 1 : 0);
       });
 
-    for (const part of candidates) {
-      if (!upcomingOnly) {
+    if (candidates.length === 0) return { activeNote: null, nextNote: null };
+
+    const explicitSingle =
+      anySolo ||
+      candidates.length === 1 ||
+      Math.abs(candidates[0].volume - candidates[1].volume) > 0.01;
+
+    const searchParts = explicitSingle
+      ? [candidates[0]]
+      : candidates.some((p) => p.role === 'vocal')
+      ? candidates.filter((p) => p.role === 'vocal')
+      : candidates;
+
+    if (!upcomingOnly) {
+      for (const part of searchParts) {
         for (let i = 0; i < part.notes.length; i++) {
           const n = part.notes[i];
           if (beat >= n.startBeat - 0.02 && beat < n.startBeat + n.durationBeats) {
@@ -636,12 +649,20 @@ export class AudioEngine {
           }
         }
       }
+    }
+
+    let earliestNext = null;
+    for (const part of searchParts) {
       for (let i = 0; i < part.notes.length; i++) {
-        if (part.notes[i].startBeat >= beat - 0.02) {
-          return { activeNote: null, nextNote: part.notes[i] };
+        const n = part.notes[i];
+        if (n.startBeat >= beat - 0.02) {
+          if (!earliestNext || n.startBeat < earliestNext.startBeat) {
+            earliestNext = n;
+          }
+          break;
         }
       }
     }
-    return { activeNote: null, nextNote: null };
+    return { activeNote: null, nextNote: earliestNext };
   }
 }

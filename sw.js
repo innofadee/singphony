@@ -1,4 +1,4 @@
-const CACHE_NAME = 'singphony-cache-v14';
+const CACHE_NAME = 'singphony-cache-v15';
 const ASSETS = [
   './',
   './index.html',
