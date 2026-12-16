@@ -8,6 +8,7 @@ __pycache__/
 .venv/
 samples/
 *.musicxml
+!library/*.musicxml
 *.mxl
 *.mid
 *.midi

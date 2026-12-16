@@ -1,8 +1,6 @@
 import { AudioEngine } from './audio-engine.js';
 import { inferChordsForScore, keyFifthsToRootPc, pcToName } from './chord-engine.js';
 import { DEMO_MELODY_XML, DEMO_SATB_XML } from './demo-scores.js';
-import { exportScoreToMidiBlob } from './midi-export.js';
-import { parseMidi } from './midi-parser.js';
 import { parseMusicXML } from './musicxml-parser.js';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
@@ -33,8 +31,6 @@ class SingphonyApp {
 
     this.el = {
       demoSelect: document.getElementById('demoSelect'),
-      fileInput: document.getElementById('fileInput'),
-      exportMidiBtn: document.getElementById('exportMidiBtn'),
       statusBanner: document.getElementById('statusBanner'),
       publicSongList: document.getElementById('publicSongList'),
 
@@ -121,47 +117,6 @@ class SingphonyApp {
       } catch (err) {
         this.showStatus(err.message, true);
       }
-    });
-
-    this.el.fileInput.addEventListener('change', async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        const name = file.name;
-        let parsed;
-        if (/\.(mid|midi)$/i.test(name)) {
-          const buf = await file.arrayBuffer();
-          parsed = parseMidi(buf, name);
-        } else {
-          const text = await file.text();
-          parsed = parseMusicXML(text, name.replace(/\.(musicxml|xml)$/i, ''));
-        }
-        this.activeSongId = 'local-import';
-        this.loadScore(parsed);
-        this.renderPublicLibrary();
-        this.showStatus(`已載入「${parsed.title}」（${parsed.measures.length} 小節）`);
-      } catch (err) {
-        this.showStatus(err.message || '匯入失敗', true);
-      } finally {
-        e.target.value = '';
-      }
-    });
-
-    this.el.exportMidiBtn.addEventListener('click', () => {
-      if (!this.score) return;
-      const blob = exportScoreToMidiBlob(this.score, {
-        bpm: this.engine.bpm,
-        transpose: this.engine.transpose,
-        chordBackingEnabled: this.engine.chordBackingEnabled,
-        chordVolume: this.engine.chordVolume,
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${this.score.title || 'singphony'}.mid`;
-      a.click();
-      URL.revokeObjectURL(url);
-      this.showStatus('已匯出標準 MIDI 檔案');
     });
 
     this.el.playBtn.addEventListener('click', () => this.engine.play());
@@ -262,7 +217,7 @@ class SingphonyApp {
     if (this.publicSongs.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'hint-text';
-      empty.textContent = '目前曲庫尚未加入歌曲，請先使用右上角「內建示範樂譜」或「匯入本機樂譜」試聽。';
+      empty.textContent = '目前曲庫尚未加入歌曲，請先使用右上角「內建示範樂譜」。';
       frag.appendChild(empty);
     } else {
       this.publicSongs.forEach((song) => {
