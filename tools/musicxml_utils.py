@@ -10,7 +10,10 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 CHORD_RE = re.compile(
-    r'^([A-G])([#b]?)(maj7|maj|min|m7b5|m7|m|dim7|dim|aug|sus4|sus2|add9|7|6|9|5)?(?:/([A-G])([#b]?))?$'
+    r'^([A-G])([#b]?)'
+    r'(maj9|maj7|maj|m\(maj7\)|mmaj7|min|m7b5|m9|m7|m6|madd9|m|'
+    r'dim7|dim|aug|7sus4|9sus4|7sus2|sus4|sus2|sus|add9|add2|7|6|9|5)?'
+    r'(?:/([A-G])([#b]?))?$'
 )
 
 KIND_MAP = {
@@ -20,17 +23,33 @@ KIND_MAP = {
     'min': 'minor',
     '7': 'dominant',
     'maj7': 'major-seventh',
+    'maj9': 'major-ninth',
     'm7': 'minor-seventh',
+    'm6': 'minor-sixth',
+    'm9': 'minor-ninth',
+    'm(maj7)': 'major-minor',
+    'mmaj7': 'major-minor',
     'dim': 'diminished',
     'dim7': 'diminished-seventh',
     'm7b5': 'half-diminished',
     'aug': 'augmented',
     'sus4': 'suspended-fourth',
+    'sus': 'suspended-fourth',
     'sus2': 'suspended-second',
+    '7sus4': 'dominant',
+    '9sus4': 'dominant-ninth',
+    '7sus2': 'dominant',
     '5': 'power',
     '6': 'major-sixth',
     '9': 'dominant-ninth',
     'add9': 'major',
+    'add2': 'major',
+    'madd9': 'minor',
+}
+
+# Qualities whose exact spelling requires <kind text="..."> to round-trip cleanly
+EXACT_TEXT_QUALITIES = {
+    '7sus4', '9sus4', '7sus2', 'add9', 'add2', 'madd9', 'm(maj7)', 'maj9', 'm9', 'm6',
 }
 
 REVERSE_KIND_MAP = {
@@ -38,7 +57,11 @@ REVERSE_KIND_MAP = {
     'minor': 'm',
     'dominant': '7',
     'major-seventh': 'maj7',
+    'major-ninth': 'maj9',
     'minor-seventh': 'm7',
+    'minor-sixth': 'm6',
+    'minor-ninth': 'm9',
+    'major-minor': 'm(maj7)',
     'diminished': 'dim',
     'diminished-seventh': 'dim7',
     'half-diminished': 'm7b5',
@@ -50,10 +73,71 @@ REVERSE_KIND_MAP = {
     'dominant-ninth': '9',
 }
 
+_QUALITY_ALIASES = {
+    'maj': '',
+    'min': 'm',
+    'mmaj7': 'm(maj7)',
+    'sus': 'sus4',
+}
+
+
+def normalize_chord_text(raw: str) -> str:
+    """Normalize common notation/case variants (e.g. DSUS4 -> Dsus4, G/d -> G/D, Dsus -> Dsus4)."""
+    txt = (raw or '').strip()
+    if not txt:
+        return ''
+    txt = (
+        txt.replace('♭', 'b')
+        .replace('♯', '#')
+        .replace('△7', 'maj7')
+        .replace('Δ7', 'maj7')
+        .replace('△', 'maj7')
+        .replace('Δ', 'maj7')
+        .replace('ø7', 'm7b5')
+        .replace('ø', 'm7b5')
+        .replace('°7', 'dim7')
+        .replace('°', 'dim')
+        .replace('+', 'aug')
+    )
+    txt = re.sub(r'\s+', '', txt)
+    # Remove decorative parentheses around common suffixes like G(add9) or D(sus4), keep m(maj7)
+    txt = re.sub(r'\((sus[24]?|add[29]|maj[79]?|m7b5|[79]sus[24]?)\)', r'\1', txt, flags=re.IGNORECASE)
+    # Handle uppercase 'M7' / 'M9' before lowercasing quality
+    txt = re.sub(r'^([A-Ga-g][#b]?)M(7|9)(?=/|$)', r'\1maj\2', txt)
+
+    m = re.match(r'^([A-Ga-g][#b]?)([^/]*?)(?:/([A-Ga-g][#b]?))?$', txt)
+    if not m:
+        return txt
+    root, qual, bass = m.groups()
+    root_norm = root[0].upper() + root[1:]
+    qual_low = (qual or '').lower()
+    qual_norm = _QUALITY_ALIASES.get(qual_low, qual_low)
+    bass_norm = f'/{bass[0].upper()}{bass[1:]}' if bass else ''
+    return f'{root_norm}{qual_norm}{bass_norm}'
+
+
+def parse_chord_match(raw: str) -> re.Match | None:
+    norm = normalize_chord_text(raw)
+    return CHORD_RE.match(norm) if norm else None
+
+
+def clean_song_title_from_filename(raw_title: str) -> str:
+    """Strip leading catalog/hymnal codes (e.g. 'B161 保守我心', 'F053 天國在人間') while keeping actual title."""
+    txt = (raw_title or '').strip()
+    if not txt:
+        return ''
+    cleaned = re.sub(
+        r'^(?:\[?[A-Za-z]{1,4}\s*[-]?\s*\d{1,4}[A-Za-z]?\]?|\d{1,4})\s*[-_.:：\s]+\s*(?=\S)',
+        '',
+        txt,
+    ).strip()
+    return cleaned or txt
+
 
 def build_harmony_element(match: re.Match, offset_divs: int = 0) -> ET.Element:
     step, alter_str, quality_str, bass_step, bass_alter_str = match.groups()
     alter_map = {'#': '1', 'b': '-1'}
+    qual_clean = _QUALITY_ALIASES.get(quality_str or '', quality_str or '')
 
     harm = ET.Element('harmony')
     root = ET.SubElement(harm, 'root')
@@ -62,7 +146,24 @@ def build_harmony_element(match: re.Match, offset_divs: int = 0) -> ET.Element:
         ET.SubElement(root, 'root-alter').text = alter_map[alter_str]
 
     kind = ET.SubElement(harm, 'kind')
-    kind.text = KIND_MAP.get(quality_str or '', 'major')
+    kind.text = KIND_MAP.get(qual_clean, 'major')
+    if qual_clean in EXACT_TEXT_QUALITIES:
+        kind.set('text', qual_clean)
+
+    if qual_clean in ('add9', 'add2', 'madd9'):
+        deg = ET.SubElement(harm, 'degree')
+        ET.SubElement(deg, 'degree-value').text = '9' if '9' in qual_clean else '2'
+        ET.SubElement(deg, 'degree-alter').text = '0'
+        ET.SubElement(deg, 'degree-type').text = 'add'
+    elif qual_clean in ('7sus4', '9sus4', '7sus2'):
+        deg4 = ET.SubElement(harm, 'degree')
+        ET.SubElement(deg4, 'degree-value').text = '4' if '4' in qual_clean else '2'
+        ET.SubElement(deg4, 'degree-alter').text = '0'
+        ET.SubElement(deg4, 'degree-type').text = 'add'
+        deg3 = ET.SubElement(harm, 'degree')
+        ET.SubElement(deg3, 'degree-value').text = '3'
+        ET.SubElement(deg3, 'degree-alter').text = '0'
+        ET.SubElement(deg3, 'degree-type').text = 'subtract'
 
     if bass_step:
         bass = ET.SubElement(harm, 'bass')
@@ -81,8 +182,13 @@ def format_harmony_element(harm_el: ET.Element) -> str:
         return ''
     alter = int(float(harm_el.findtext('root/root-alter') or '0'))
     alt_str = '#' if alter > 0 else 'b' if alter < 0 else ''
-    kind_text = (harm_el.findtext('kind') or 'major').strip()
-    qual = REVERSE_KIND_MAP.get(kind_text, '')
+    kind_el = harm_el.find('kind')
+    kind_text = (kind_el.text or 'major').strip() if kind_el is not None and kind_el.text else 'major'
+    text_attr = (kind_el.get('text') or '').strip() if kind_el is not None else ''
+    if text_attr and CHORD_RE.match(f'{step}{alt_str}{text_attr}'):
+        qual = text_attr
+    else:
+        qual = REVERSE_KIND_MAP.get(kind_text, '')
     bass_step = (harm_el.findtext('bass/bass-step') or '').strip()
     bass_str = ''
     if bass_step:

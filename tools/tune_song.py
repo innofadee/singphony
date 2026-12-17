@@ -35,6 +35,7 @@ from musicxml_utils import (  # noqa: E402
     format_harmony_element,
     git_publish_library,
     move_song_entry,
+    parse_chord_match,
 )
 
 PITCH_RE = re.compile(r'^([A-G])([#b]?)(\d)$')
@@ -194,7 +195,22 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       color: var(--violet);
       font-weight: 700;
     }
-    .chord-inline input { width: 92px; padding: 4px 8px; font-size: 0.84rem; }
+    .chord-inline input { width: 128px; padding: 4px 8px; font-size: 0.84rem; }
+    .lyric-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      color: var(--amber);
+      font-weight: 700;
+    }
+    .lyric-inline input { width: 165px; padding: 4px 8px; font-size: 0.84rem; color: var(--amber); }
+    .m-head-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
     .notes-strip {
       display: grid;
       grid-template-columns: repeat(var(--bar-steps, 16), minmax(50px, 1fr));
@@ -312,6 +328,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       font-size: 0.9rem;
       color: var(--amber);
     }
+    .note-cell.needs-lyric {
+      border-color: rgba(251, 191, 36, 0.55);
+      background: rgba(251, 191, 36, 0.08);
+    }
     .tie-tag { font-size: 0.65rem; color: var(--amber); opacity: 0.85; }
     .sticky-bar {
       position: fixed;
@@ -377,17 +397,25 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           <input id="skipTiesCheck" type="checkbox" checked />
           跳過延音線後段 (tie stop)
         </label>
+        <button id="loadExistingLyricsBtn" class="btn btn-sm" type="button" title="把目前曲目從起始點起的歌詞載入文字框方便批次修正">📥 載入現有歌詞到此框</button>
+        <button id="undoLyricBtn" class="btn btn-sm" type="button" disabled title="復原上一次歌詞異動">↶ 復原歌詞</button>
         <button id="resetPasteAnchorBtn" class="btn btn-ghost btn-sm" type="button">重設為該小節第 1 音</button>
         <button id="clearLyricsBtn" class="btn btn-ghost btn-sm" type="button">清空此聲部歌詞</button>
       </div>
-      <textarea id="lyricPasteArea" placeholder="在此貼上歌詞（自動略過空白與標點）。提示：在下方任一音符卡片點「貼」可從該音符精準接續填入！"></textarea>
+      <textarea id="lyricPasteArea" placeholder="在此貼上歌詞（自動略過空白、標點與 [M1] 小節標籤）。也可點上方「載入現有歌詞」改字後重新填入；或在下方任一小節「詞 [ ... ]」整節快修！"></textarea>
       <div class="row" style="justify-content: space-between;">
         <span id="lyricStats" class="sub"></span>
-        <button id="applyLyricsBtn" class="btn btn-primary" type="button">填入歌詞</button>
+        <div class="row">
+          <label class="row" style="font-size: 0.8rem; color: var(--muted); cursor: pointer;">
+            <input id="clearTailLyricsCheck" type="checkbox" />
+            填入後清空後方舊字
+          </label>
+          <button id="applyLyricsBtn" class="btn btn-primary" type="button">填入歌詞</button>
+        </div>
       </div>
     </div>
 
-    <div id="lyricCard" class="card">
+    <div id="measuresCard" class="card">
       <div class="row" style="justify-content: space-between;">
         <div id="partTabs" class="part-tabs"></div>
         <div class="row">
@@ -440,6 +468,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const PAGE_SIZE = 12;
     let pasteAnchor = { measureIdx: 0, noteIdx: -1 }; // noteIdx -1 means first valid note in measureIdx
     let lyricEditEnabled = true;
+    let lyricUndoStack = [];
 
     let audioCtx = null;
     let stopTimerIds = [];
@@ -459,6 +488,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const pasteAnchorBadge = document.getElementById('pasteAnchorBadge');
     const lyricPasteArea = document.getElementById('lyricPasteArea');
     const lyricStats = document.getElementById('lyricStats');
+    const undoLyricBtn = document.getElementById('undoLyricBtn');
+    const clearTailLyricsCheck = document.getElementById('clearTailLyricsCheck');
     const pageSelect = document.getElementById('pageSelect');
     const jumpMeasureInput = document.getElementById('jumpMeasureInput');
     const measuresList = document.getElementById('measuresList');
@@ -670,11 +701,76 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       return stream;
     }
 
+    function pushLyricUndo() {
+      const part = getActivePart();
+      if (!part) return;
+      const snap = {
+        partId: part.id,
+        measures: part.measures.map((m) => m.notes.map((n) => ({ l: n.lyric || '', d: Boolean(n.dirty) }))),
+      };
+      lyricUndoStack.push(snap);
+      if (lyricUndoStack.length > 25) lyricUndoStack.shift();
+      if (undoLyricBtn) undoLyricBtn.disabled = false;
+    }
+
+    function undoLastLyricAction() {
+      if (lyricUndoStack.length === 0) return;
+      const snap = lyricUndoStack.pop();
+      const part = currentSong?.parts.find((p) => p.id === snap.partId);
+      if (part) {
+        part.measures.forEach((m, mi) => {
+          const row = snap.measures[mi];
+          if (!row) return;
+          m.notes.forEach((n, ni) => {
+            if (row[ni]) {
+              n.lyric = row[ni].l;
+              n.dirty = true;
+            }
+          });
+        });
+        renderMeasures();
+        setStatus('已復原上一步歌詞變更');
+      }
+      if (undoLyricBtn) undoLyricBtn.disabled = lyricUndoStack.length === 0;
+    }
+
+    function getEligibleMeasureNotes(measure, skipTies) {
+      return measure.notes.filter((n) => !n.isRest && (!skipTies || !n.isTieStop));
+    }
+
+    function shiftMeasureLyrics(measureIdx, dir) {
+      const part = getActivePart();
+      const m = part?.measures[measureIdx];
+      if (!m) return;
+      const stream = getEligibleMeasureNotes(m, skipTiesCheck.checked);
+      if (stream.length === 0) return;
+      pushLyricUndo();
+      if (dir > 0) {
+        for (let i = stream.length - 1; i >= 1; i--) {
+          stream[i].lyric = stream[i - 1].lyric;
+          stream[i].dirty = true;
+        }
+        stream[0].lyric = '';
+        stream[0].dirty = true;
+        setStatus(`已只將第 ${m.number} 小節歌詞往右推 1 格（不影響後面小節）`);
+      } else {
+        for (let i = 0; i < stream.length - 1; i++) {
+          stream[i].lyric = stream[i + 1].lyric;
+          stream[i].dirty = true;
+        }
+        stream[stream.length - 1].lyric = '';
+        stream[stream.length - 1].dirty = true;
+        setStatus(`已只將第 ${m.number} 小節歌詞往左拉 1 格（不影響後面小節）`);
+      }
+      renderMeasures();
+    }
+
     function shiftLyrics(fromMeasureIdx, fromNoteIdx, dir) {
       const part = getActivePart();
       if (!part) return;
       const stream = getNoteStreamFrom(part, fromMeasureIdx, fromNoteIdx, skipTiesCheck.checked);
       if (stream.length === 0) return;
+      pushLyricUndo();
 
       if (dir > 0) {
         for (let i = stream.length - 1; i >= 1; i--) {
@@ -778,18 +874,70 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         playM.addEventListener('click', () => auditionMeasure(m.index, card));
         leftHead.append(badge, playM);
 
+        const headRight = document.createElement('div');
+        headRight.className = 'm-head-right';
+
+        if (lyricEditEnabled) {
+          const barLyrWrap = document.createElement('label');
+          barLyrWrap.className = 'lyric-inline';
+          barLyrWrap.textContent = '詞 ';
+          const eligNotes = getEligibleMeasureNotes(m, skipTiesCheck.checked);
+          const barLyrIn = document.createElement('input');
+          barLyrIn.type = 'text';
+          barLyrIn.placeholder = '整節快修歌詞';
+          barLyrIn.title = '直接改這小節歌詞並按 Enter（不影響後面小節）';
+          barLyrIn.value = eligNotes.map((n) => n.lyric || '').join('');
+          const commitBarLyric = () => {
+            const curVal = eligNotes.map((n) => n.lyric || '').join('');
+            const chars = extractTokens(barLyrIn.value);
+            if (chars.join('') === curVal) return;
+            pushLyricUndo();
+            eligNotes.forEach((n, idx) => {
+              n.lyric = chars[idx] || '';
+              n.dirty = true;
+            });
+            renderMeasures();
+            setStatus(`已更新第 ${m.number} 小節歌詞（共 ${chars.length} 字）`);
+          };
+          barLyrIn.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitBarLyric();
+            }
+          });
+          barLyrIn.addEventListener('change', commitBarLyric);
+
+          const mPullBtn = document.createElement('button');
+          mPullBtn.type = 'button';
+          mPullBtn.className = 'mini-act';
+          mPullBtn.textContent = '本節⇤';
+          mPullBtn.title = '只將本小節歌詞左拉 1 格（不改動後續小節）';
+          mPullBtn.addEventListener('click', () => shiftMeasureLyrics(m.index, -1));
+
+          const mPushBtn = document.createElement('button');
+          mPushBtn.type = 'button';
+          mPushBtn.className = 'mini-act';
+          mPushBtn.textContent = '本節⇥';
+          mPushBtn.title = '只將本小節歌詞右推 1 格（不改動後續小節）';
+          mPushBtn.addEventListener('click', () => shiftMeasureLyrics(m.index, 1));
+
+          barLyrWrap.append(barLyrIn, mPullBtn, mPushBtn);
+          headRight.appendChild(barLyrWrap);
+        }
+
         const chordWrap = document.createElement('label');
         chordWrap.className = 'chord-inline';
         chordWrap.textContent = '和弦 ';
         const chordIn = document.createElement('input');
         chordIn.type = 'text';
-        chordIn.placeholder = '例如 G';
+        chordIn.placeholder = '例如 C G/B Am';
         chordIn.value = currentSong.measureChords[m.index] || '';
         chordIn.addEventListener('input', () => {
           currentSong.measureChords[m.index] = chordIn.value.trim();
         });
         chordWrap.appendChild(chordIn);
-        head.append(leftHead, chordWrap);
+        headRight.appendChild(chordWrap);
+        head.append(leftHead, headRight);
         card.appendChild(head);
 
         const totalNoteBeats = m.notes.reduce((acc, n) => acc + (n.durationBeats || 0), 0);
@@ -815,11 +963,14 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           const noteSteps = Math.max(1, Math.round((n.durationBeats || 0.25) * 4));
           const isAnchor = lyricEditEnabled && pasteAnchor.measureIdx === m.index && pasteAnchor.noteIdx === n.index;
           const cell = document.createElement('div');
+          const hasBarLyrics = m.notes.some((x) => Boolean(x.lyric));
+          const needsLyric = lyricEditEnabled && !n.isRest && !n.isTieStop && hasBarLyrics && !n.lyric;
           cell.className =
             'note-cell' +
             (n.isRest ? ' is-rest' : '') +
             (n.isTieStop ? ' is-tie' : '') +
-            (isAnchor ? ' is-paste-anchor' : '');
+            (isAnchor ? ' is-paste-anchor' : '') +
+            (needsLyric ? ' needs-lyric' : '');
           cell.style.setProperty('--note-steps', String(noteSteps));
 
           const stepRow = document.createElement('div');
@@ -896,6 +1047,20 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             n.lyric = lIn.value.trim();
             n.dirty = true;
           });
+          lIn.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === 'ArrowLeft') {
+              const allInputs = Array.from(measuresList.querySelectorAll('input.lyric-in:not(:disabled)'));
+              const curIdx = allInputs.indexOf(lIn);
+              if (curIdx >= 0) {
+                const nextIdx = e.key === 'ArrowLeft' ? curIdx - 1 : curIdx + 1;
+                if (allInputs[nextIdx]) {
+                  e.preventDefault();
+                  allInputs[nextIdx].focus();
+                  allInputs[nextIdx].select();
+                }
+              }
+            }
+          });
 
           const durBar = document.createElement('div');
           durBar.className = 'dur-bar';
@@ -955,7 +1120,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     }
 
     function extractTokens(text) {
-      const cleaned = text.replace(/[\\s，。、；：！？「」『』（）()\\[\\].,!?;:"'—\\-]/g, '');
+      const noTags = (text || '').replace(/\\[M[^\\]]*\\]/gi, ' ');
+      const cleaned = noTags.replace(/[\\s，。、；：！？「」『』（）()\\[\\].,!?;:"'—\\-]/g, '');
       return Array.from(cleaned);
     }
 
@@ -1027,24 +1193,63 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     lyricPasteArea.addEventListener('input', updateLyricStats);
     skipTiesCheck.addEventListener('change', updateLyricStats);
 
+    if (undoLyricBtn) {
+      undoLyricBtn.addEventListener('click', undoLastLyricAction);
+    }
+    document.getElementById('loadExistingLyricsBtn').addEventListener('click', () => {
+      const part = getActivePart();
+      if (!part) return;
+      const lines = [];
+      let started = pasteAnchor.noteIdx < 0;
+      for (let i = pasteAnchor.measureIdx; i < part.measures.length; i++) {
+        const m = part.measures[i];
+        const barChars = [];
+        for (const n of m.notes) {
+          if (!started) {
+            if (i === pasteAnchor.measureIdx && n.index === pasteAnchor.noteIdx) started = true;
+            else continue;
+          }
+          if (!n.isRest && (!skipTiesCheck.checked || !n.isTieStop)) {
+            if (n.lyric) barChars.push(n.lyric);
+          }
+        }
+        if (barChars.length > 0) {
+          lines.push(`[M${m.number}] ${barChars.join('')}`);
+        }
+      }
+      lyricPasteArea.value = lines.join('\\n');
+      updateLyricStats();
+      setStatus(`已載入第 ${pasteAnchor.measureIdx + 1} 小節起之歌詞至文字框，可直接修改後按「填入歌詞」`);
+    });
+
     document.getElementById('applyLyricsBtn').addEventListener('click', () => {
       const part = getActivePart();
       if (!part) return;
       const tokens = extractTokens(lyricPasteArea.value);
       const stream = getNoteStreamFrom(part, pasteAnchor.measureIdx, pasteAnchor.noteIdx, skipTiesCheck.checked);
+      pushLyricUndo();
       let count = 0;
       for (let i = 0; i < tokens.length && i < stream.length; i++) {
         stream[i].lyric = tokens[i];
         stream[i].dirty = true;
         count++;
       }
+      if (clearTailLyricsCheck && clearTailLyricsCheck.checked) {
+        for (let i = tokens.length; i < stream.length; i++) {
+          if (stream[i].lyric) {
+            stream[i].lyric = '';
+            stream[i].dirty = true;
+          }
+        }
+      }
       renderMeasures();
-      setStatus(`已填入 ${count} 個字至 ${part.name || part.id}（可用 ⇤ / ⇥ 微調對位）`);
+      setStatus(`已填入 ${count} 個字至 ${part.name || part.id}（可用「本節⇤/⇥」或「復原歌詞」調整）`);
     });
 
     document.getElementById('clearLyricsBtn').addEventListener('click', () => {
       const part = getActivePart();
       if (!part) return;
+      pushLyricUndo();
       part.measures.forEach((m) => m.notes.forEach((n) => {
         if (n.lyric) {
           n.lyric = '';
@@ -1332,9 +1537,15 @@ def parse_song_for_ui(xml_path: Path, file_ref: str) -> dict:
             if p_idx == 0 and fifths_text is not None:
                 key_fifths = int(float(fifths_text))
             if p_idx == 0:
-                harm = m_el.find('harmony')
-                if harm is not None:
-                    measure_chords[m_idx] = format_harmony_element(harm)
+                harms = m_el.findall('harmony')
+                if harms:
+                    harms_sorted = sorted(
+                        harms,
+                        key=lambda h: float(h.findtext('offset') or '0'),
+                    )
+                    labels = [lbl for lbl in (format_harmony_element(h) for h in harms_sorted) if lbl]
+                    if labels:
+                        measure_chords[m_idx] = ' '.join(labels)
 
             notes_data = []
             offset_divs = 0
@@ -1444,25 +1655,48 @@ def apply_song_edits(xml_path: Path, payload: dict) -> tuple[str, int]:
     primary_part = root.find('.//part')
     if primary_part is not None:
         p_measures = primary_part.findall('measure')
-        for m_idx_str, chord_raw in measure_chords.items():
-            m_idx = int(m_idx_str)
-            if not (0 <= m_idx < len(p_measures)):
+        divisions = 4
+        beats = 4
+        for m_idx, m_el in enumerate(p_measures):
+            div_t = m_el.findtext('attributes/divisions')
+            if div_t:
+                divisions = max(1, int(float(div_t)))
+            b_t = m_el.findtext('attributes/time/beats')
+            if b_t:
+                beats = max(1, int(float(b_t)))
+            if str(m_idx) not in measure_chords:
                 continue
-            m_el = p_measures[m_idx]
-            chord_str = str(chord_raw or '').strip().replace('♭', 'b').replace('♯', '#')
-            for old_h in list(m_el.findall('harmony')):
+            chord_str = str(measure_chords.get(str(m_idx)) or '').strip().replace('♭', 'b').replace('♯', '#')
+            old_harms = sorted(list(m_el.findall('harmony')), key=lambda h: float(h.findtext('offset') or '0'))
+            old_offsets = [int(float(h.findtext('offset') or '0')) for h in old_harms]
+            for old_h in old_harms:
                 m_el.remove(old_h)
             if chord_str:
-                match = CHORD_RE.match(chord_str)
-                if not match:
-                    raise ValueError(f'第 {m_el.get("number") or m_idx + 1} 小節和弦格式無效：{chord_str}')
+                tokens = [t for t in chord_str.split() if t]
+                matches = []
+                for tok in tokens:
+                    m_tok = parse_chord_match(tok)
+                    if not m_tok:
+                        raise ValueError(f'第 {m_el.get("number") or m_idx + 1} 小節和弦格式無效：{tok}')
+                    matches.append(m_tok)
                 insert_pos = 0
                 for child in m_el:
                     if child.tag in ('print', 'attributes', 'sound'):
                         insert_pos += 1
                     else:
                         break
-                m_el.insert(insert_pos, build_harmony_element(match, 0))
+                use_old_offsets = len(matches) == len(old_offsets) and len(old_offsets) > 0
+                for c_idx, m_tok in enumerate(matches):
+                    if use_old_offsets:
+                        off_divs = old_offsets[c_idx]
+                    elif len(matches) == 1:
+                        off_divs = 0
+                    elif len(matches) <= beats:
+                        off_divs = int(round((c_idx * (beats / len(matches))) * divisions))
+                    else:
+                        off_divs = int(round((c_idx * (beats / len(matches))) * divisions))
+                    m_el.insert(insert_pos, build_harmony_element(m_tok, off_divs))
+                    insert_pos += 1
 
     for upd in payload.get('noteUpdates') or []:
         part_el = parts_by_id.get(upd.get('partId'))

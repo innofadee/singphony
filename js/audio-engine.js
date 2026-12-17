@@ -692,7 +692,22 @@ export class AudioEngine {
       }
     }
 
-    const timeline = raw.map((item, idx) => ({ ...item, index: idx }));
+    const vocalParts = this.score.parts.filter((p) => p.role === 'vocal');
+    const fillMissingLyrics = (notes) => {
+      if (vocalParts.length <= 1) return notes;
+      return notes.map((item) => {
+        if (item.lyric) return item;
+        for (const vp of vocalParts) {
+          const match = vp.notes.find(
+            (vn) => vn.lyric && Math.abs(vn.startBeat - item.startBeat) <= 0.08
+          );
+          if (match) return { ...item, lyric: match.lyric };
+        }
+        return item;
+      });
+    };
+
+    const timeline = fillMissingLyrics(raw).map((item, idx) => ({ ...item, index: idx }));
     this._cachedTimelineKey = key;
     this._cachedTimeline = timeline;
     return timeline;

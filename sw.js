@@ -1,11 +1,11 @@
-const CACHE_NAME = 'singphony-cache-v24';
+const CACHE_NAME = 'singphony-cache-v37';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=24',
+  './styles.css?v=37',
   './manifest.webmanifest',
-  './icons/icon.svg?v=24',
-  './js/app.js?v=24',
+  './icons/icon.svg?v=37',
+  './js/app.js?v=37',
   './js/audio-engine.js',
   './js/chord-engine.js',
   './js/musicxml-parser.js',

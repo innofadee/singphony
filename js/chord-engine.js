@@ -6,13 +6,25 @@ const CHORD_INTERVALS = {
   m: [0, 3, 7],
   '7': [0, 4, 7, 10],
   maj7: [0, 4, 7, 11],
+  maj9: [0, 4, 7, 11, 14],
   m7: [0, 3, 7, 10],
+  '6': [0, 4, 7, 9],
+  m6: [0, 3, 7, 9],
+  '9': [0, 4, 7, 10, 14],
+  m9: [0, 3, 7, 10, 14],
+  add9: [0, 4, 7, 14],
+  add2: [0, 2, 4, 7],
+  madd9: [0, 3, 7, 14],
+  'm(maj7)': [0, 3, 7, 11],
   dim: [0, 3, 6],
   dim7: [0, 3, 6, 9],
   m7b5: [0, 3, 6, 10],
   aug: [0, 4, 8],
   sus4: [0, 5, 7],
   sus2: [0, 2, 7],
+  '7sus4': [0, 5, 7, 10],
+  '9sus4': [0, 5, 7, 10, 14],
+  '7sus2': [0, 2, 7, 10],
   '5': [0, 7],
 };
 
@@ -28,14 +40,20 @@ const NOTE_TO_PC = {
 };
 
 export function parseChordLabel(label) {
-  const clean = (label || '').trim().replace(/♭/g, 'b').replace(/♯/g, '#');
-  const m = clean.match(/^([A-G][#b]?)(maj7|m7b5|m7|m|dim7|dim|aug|sus4|sus2|7|5)?(?:\/([A-G][#b]?))?$/);
+  const clean = (label || '').trim().replace(/♭/g, 'b').replace(/♯/g, '#').replace(/\s+/g, '');
+  const m = clean.match(
+    /^([A-G][#b]?)(maj9|maj7|maj|m\(maj7\)|mmaj7|min|m7b5|m9|m7|m6|madd9|m|dim7|dim|aug|7sus4|9sus4|7sus2|sus4|sus2|sus|add9|add2|7|6|9|5)?(?:\/([A-G][#b]?))?$/i
+  );
   if (!m) return null;
-  const [, rootStr, quality = '', bassStr] = m;
+  const [, rawRoot, rawQual = '', rawBass] = m;
+  const rootStr = rawRoot[0].toUpperCase() + rawRoot.slice(1);
+  const qLow = rawQual.toLowerCase();
+  const quality = qLow === 'maj' ? '' : qLow === 'min' ? 'm' : qLow === 'sus' ? 'sus4' : qLow === 'mmaj7' ? 'm(maj7)' : qLow;
   const rootPc = NOTE_TO_PC[rootStr];
   if (typeof rootPc !== 'number') return null;
+  const bassStr = rawBass ? rawBass[0].toUpperCase() + rawBass.slice(1) : undefined;
   const bassPc = bassStr ? NOTE_TO_PC[bassStr] : undefined;
-  return { rootPc, quality, bassPc, label: clean };
+  return { rootPc, quality, bassPc, label: `${rootStr}${quality}${bassStr ? '/' + bassStr : ''}` };
 }
 
 export function keyFifthsToRootPc(fifths = 0, mode = 'major') {
@@ -85,21 +103,32 @@ function buildDiatonicCandidates(rootPc, mode, preferFlat) {
     mode === 'minor'
       ? [
           { deg: 0, quality: 'm', role: 'I', bias: 0.25 },
+          { deg: 0, quality: 'm7', role: 'i7', bias: 0.06, reqPc: 10 },
+          { deg: 2, quality: 'm7b5', role: 'iiø7', bias: 0.02, reqPc: 0 },
           { deg: 3, quality: 'maj', role: 'III', bias: 0.05 },
           { deg: 5, quality: 'm', role: 'IV', bias: 0.15 },
           { deg: 7, quality: '7', role: 'V', bias: 0.15 },
+          { deg: 7, quality: '7sus4', role: 'V7sus4', bias: 0.12, isSus: true },
+          { deg: 7, quality: 'sus4', role: 'Vsus4', bias: 0.12, isSus: true },
           { deg: 7, quality: 'm', role: 'v', bias: 0.05 },
           { deg: 8, quality: 'maj', role: 'VI', bias: 0.1 },
           { deg: 10, quality: 'maj', role: 'VII', bias: 0.1 },
         ]
       : [
           { deg: 0, quality: '', role: 'I', bias: 0.25 },
+          { deg: 0, quality: 'sus4', role: 'Isus4', bias: 0.1, isSus: true },
+          { deg: 0, quality: 'add9', role: 'Iadd9', bias: 0.08, reqPc: 2 },
           { deg: 2, quality: 'm', role: 'ii', bias: 0.12 },
+          { deg: 2, quality: 'm7', role: 'ii7', bias: 0.06, reqPc: 0 },
           { deg: 4, quality: 'm', role: 'iii', bias: 0.06 },
           { deg: 5, quality: '', role: 'IV', bias: 0.18 },
+          { deg: 5, quality: 'add9', role: 'IVadd9', bias: 0.06, reqPc: 7 },
           { deg: 7, quality: '', role: 'V', bias: 0.16 },
+          { deg: 7, quality: 'sus4', role: 'Vsus4', bias: 0.12, isSus: true },
+          { deg: 7, quality: '7sus4', role: 'V7sus4', bias: 0.08, isSus: true },
           { deg: 7, quality: '7', role: 'V7', bias: 0.12 },
           { deg: 9, quality: 'm', role: 'vi', bias: 0.15 },
+          { deg: 9, quality: 'm7', role: 'vi7', bias: 0.06, reqPc: 7 },
           { deg: 10, quality: '', role: 'bVII', bias: -0.05 },
         ];
 
@@ -112,6 +141,8 @@ function buildDiatonicCandidates(rootPc, mode, preferFlat) {
       quality: q,
       role: s.role,
       bias: s.bias,
+      isSus: Boolean(s.isSus),
+      reqPc: typeof s.reqPc === 'number' ? (rootPc + s.reqPc) % 12 : null,
       label: pcToName(pc, preferFlat) + q,
       tones: new Set(intervals.map((iv) => (pc + iv) % 12)),
     };
@@ -122,8 +153,12 @@ export function inferChordsForScore(score) {
   const key = detectKeyProfile(score);
   const candidates = buildDiatonicCandidates(key.rootPc, key.mode, key.preferFlat);
 
-  // Build per-measure weighted pitch-class histogram
+  // Build per-measure weighted pitch-class histogram + half-bar histograms + lowest bass per half
   const measureHist = score.measures.map(() => new Array(12).fill(0));
+  const halfHist = score.measures.map(() => [new Array(12).fill(0), new Array(12).fill(0)]);
+  const blankBass = () => ({ downbeatMidi: Infinity, lowMidi: Infinity, downbeatPc: null, lowPc: null });
+  const measureBass = score.measures.map(() => [blankBass(), blankBass()]);
+
   score.parts.forEach((part) => {
     const roleWeight = part.role === 'vocal' ? 2.0 : 1.0;
     part.notes.forEach((n) => {
@@ -131,11 +166,97 @@ export function inferChordsForScore(score) {
       const m = score.measures[mIdx];
       if (!m) return;
       const offsetInMeasure = n.startBeat - m.startBeat;
-      const onDownbeat = Math.abs(offsetInMeasure) < 0.15 || Math.abs(offsetInMeasure - 2) < 0.15;
-      const w = n.durationBeats * roleWeight * (onDownbeat ? 1.45 : 1.0);
-      measureHist[mIdx][n.midi % 12] += w;
+      const dur = Math.max(0.25, m.durationBeats || 4);
+      const halfPoint = dur / 2;
+      const halfIdx = offsetInMeasure < halfPoint - 0.05 ? 0 : 1;
+      const onDownbeat = Math.abs(offsetInMeasure) < 0.15 || Math.abs(offsetInMeasure - halfPoint) < 0.15;
+      const mult = onDownbeat ? 1.45 : 1.0;
+      const w = n.durationBeats * roleWeight * mult;
+      const pc = ((n.midi % 12) + 12) % 12;
+      measureHist[mIdx][pc] += w;
+
+      if (halfIdx === 0 && offsetInMeasure + n.durationBeats > halfPoint + 0.1) {
+        const d0 = Math.max(0.1, halfPoint - offsetInMeasure);
+        const d1 = Math.max(0.1, n.durationBeats - d0);
+        halfHist[mIdx][0][pc] += d0 * roleWeight * mult;
+        halfHist[mIdx][1][pc] += d1 * roleWeight;
+      } else {
+        halfHist[mIdx][halfIdx][pc] += w;
+      }
+
+      const b = measureBass[mIdx][halfIdx];
+      const halfStart = halfIdx === 0 ? 0 : dur / 2;
+      if (Math.abs(offsetInMeasure - halfStart) < 0.15 && n.midi < b.downbeatMidi) {
+        b.downbeatMidi = n.midi;
+        b.downbeatPc = pc;
+      }
+      if (n.midi < b.lowMidi) {
+        b.lowMidi = n.midi;
+        b.lowPc = pc;
+      }
     });
   });
+
+  const pickBestForHist = (hist, idx, totalW, prevR, isStartOrEnd = true) => {
+    let best = candidates[0];
+    let bestScore = -Infinity;
+    candidates.forEach((cand) => {
+      if (cand.reqPc !== null && hist[cand.reqPc] < totalW * 0.12) return;
+      if (cand.isSus) {
+        const fourthPc = (cand.rootPc + 5) % 12;
+        const thirdPc = (cand.rootPc + 4) % 12;
+        if (hist[fourthPc] < totalW * 0.18 || hist[thirdPc] > hist[fourthPc] * 0.85) return;
+      }
+
+      let match = 0;
+      for (let pc = 0; pc < 12; pc++) {
+        if (hist[pc] === 0) continue;
+        if (pc === cand.rootPc) match += hist[pc] * 1.35;
+        else if (cand.tones.has(pc)) match += hist[pc] * 1.0;
+        else match -= hist[pc] * 0.35;
+      }
+
+      let s = match / totalW + cand.bias;
+      if (cand.isSus) s += (hist[(cand.rootPc + 5) % 12] / totalW) * 0.25;
+      if (isStartOrEnd && idx === 0 && cand.role === 'I') s += 0.3;
+      if (isStartOrEnd && idx === score.measures.length - 1 && cand.role === 'I') s += 0.4;
+      if (prevR === 'V' || prevR === 'V7' || prevR === 'Vsus4' || prevR === 'V7sus4') {
+        if (cand.role === 'I') s += 0.22;
+      }
+      if (prevR === cand.role) s -= 0.06;
+
+      if (s > bestScore) {
+        bestScore = s;
+        best = cand;
+      }
+    });
+    return { best, bestScore };
+  };
+
+  const makeAutoChord = (cand, bInfo, beatOffset) => {
+    const bassMidi = bInfo.downbeatPc !== null ? bInfo.downbeatMidi : bInfo.lowMidi;
+    const bassCandidatePc = bInfo.downbeatPc !== null ? bInfo.downbeatPc : bInfo.lowPc;
+    let bassPc;
+    if (
+      typeof bassCandidatePc === 'number' &&
+      bassMidi < 60 &&
+      bassCandidatePc !== cand.rootPc &&
+      cand.tones.has(bassCandidatePc)
+    ) {
+      bassPc = bassCandidatePc;
+    }
+    const label =
+      pcToName(cand.rootPc, key.preferFlat) +
+      cand.quality +
+      (typeof bassPc === 'number' ? '/' + pcToName(bassPc, key.preferFlat) : '');
+    return {
+      rootPc: cand.rootPc,
+      quality: cand.quality,
+      ...(typeof bassPc === 'number' ? { bassPc } : {}),
+      label,
+      beatOffset,
+    };
+  };
 
   let prevRole = null;
   let scoreChordCount = 0;
@@ -143,17 +264,28 @@ export function inferChordsForScore(score) {
 
   score.measures.forEach((m, idx) => {
     if (!Array.isArray(m.chords)) m.chords = m.chord ? [{ ...m.chord, beatOffset: 0 }] : [];
+    const hist = measureHist[idx];
+    const totalW = hist.reduce((a, b) => a + b, 0);
+
     if (m.chords.length > 0 && m.chordSource === 'score') {
+      // If a measure only has a mid-bar/late chord (e.g. skipped beat 0 clarification), auto-fill beat 0 cleanly
+      if ((m.chords[0].beatOffset || 0) >= 1.0 && totalW > 0) {
+        const w0 = halfHist[idx][0].reduce((a, b) => a + b, 0);
+        const hUse = w0 >= totalW * 0.2 ? halfHist[idx][0] : hist;
+        const { best } = pickBestForHist(hUse, idx, w0 >= totalW * 0.2 ? w0 : totalW, prevRole, idx === 0);
+        const fillChord = makeAutoChord(best, measureBass[idx][0], 0);
+        m.chords = [fillChord, ...m.chords];
+        prevRole = best.role;
+        autoChordCount++;
+      } else {
+        prevRole = null;
+      }
       m.chord = m.chords[0];
       scoreChordCount++;
-      prevRole = null;
       return;
     }
 
-    const hist = measureHist[idx];
-    const totalW = hist.reduce((a, b) => a + b, 0);
     if (totalW <= 0) {
-      // Carry previous chord across rest measures
       if (idx > 0 && score.measures[idx - 1].chord) {
         const carried = { ...score.measures[idx - 1].chord, beatOffset: 0 };
         m.chord = carried;
@@ -164,33 +296,34 @@ export function inferChordsForScore(score) {
       return;
     }
 
-    let best = candidates[0];
-    let bestScore = -Infinity;
+    const { best, bestScore } = pickBestForHist(hist, idx, totalW, prevRole, true);
 
-    candidates.forEach((cand) => {
-      let match = 0;
-      for (let pc = 0; pc < 12; pc++) {
-        if (hist[pc] === 0) continue;
-        if (pc === cand.rootPc) match += hist[pc] * 1.35;
-        else if (cand.tones.has(pc)) match += hist[pc] * 1.0;
-        else match -= hist[pc] * 0.35;
+    // Check if splitting the measure into two halves yields two clearly distinct harmonies
+    const dur = m.durationBeats || 4;
+    const h0 = halfHist[idx][0];
+    const h1 = halfHist[idx][1];
+    const w0 = h0.reduce((a, b) => a + b, 0);
+    const w1 = h1.reduce((a, b) => a + b, 0);
+    if (dur >= 3.5 && w0 >= totalW * 0.25 && w1 >= totalW * 0.25) {
+      const r0 = pickBestForHist(h0, idx, w0, prevRole, idx === 0);
+      const r1 = pickBestForHist(h1, idx, w1, r0.best.role, idx === score.measures.length - 1);
+      if (r0.best.label !== r1.best.label && (r0.bestScore + r1.bestScore) / 2 > bestScore + 0.08) {
+        const halfOffset = Math.max(1, Math.round((dur / 2) * 2) / 2);
+        const c0 = makeAutoChord(r0.best, measureBass[idx][0], 0);
+        const c1 = makeAutoChord(r1.best, measureBass[idx][1], halfOffset);
+        m.chord = c0;
+        m.chords = [c0, c1];
+        m.chordSource = 'auto';
+        prevRole = r1.best.role;
+        autoChordCount++;
+        return;
       }
+    }
 
-      let s = match / totalW + cand.bias;
-      if (idx === 0 && cand.role === 'I') s += 0.3;
-      if (idx === score.measures.length - 1 && cand.role === 'I') s += 0.4;
-      if (prevRole === 'V' || prevRole === 'V7') {
-        if (cand.role === 'I') s += 0.22;
-      }
-      if (prevRole === cand.role) s -= 0.06; // encourage gentle movement
-
-      if (s > bestScore) {
-        bestScore = s;
-        best = cand;
-      }
-    });
-
-    const autoChord = { rootPc: best.rootPc, quality: best.quality, label: best.label, beatOffset: 0 };
+    const wholeBass = measureBass[idx][0].downbeatPc !== null || measureBass[idx][0].lowPc !== null
+      ? measureBass[idx][0]
+      : measureBass[idx][1];
+    const autoChord = makeAutoChord(best, wholeBass, 0);
     m.chord = autoChord;
     m.chords = [autoChord];
     m.chordSource = 'auto';

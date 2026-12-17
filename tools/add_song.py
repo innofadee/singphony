@@ -6,6 +6,7 @@ save them into Singphony's static library/, and optionally push to GitHub.
 
 import argparse
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,8 +22,11 @@ sys.path.insert(0, str(ROOT_DIR / 'tools'))
 from musicxml_utils import (  # noqa: E402
     CHORD_RE,
     build_harmony_element,
+    clean_song_title_from_filename,
     git_publish_library,
     load_library_songs,
+    normalize_chord_text,
+    parse_chord_match,
     save_library_songs,
 )
 from omr_to_musicxml import run_omr_pipeline  # noqa: E402
@@ -36,6 +40,7 @@ def save_or_replace_song(
     parts_count: int,
     measures_count: int,
     replace_existing: bool = False,
+    hidden: bool = False,
 ) -> tuple[str, bool]:
     songs = load_library_songs(INDEX_PATH)
     LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
@@ -58,6 +63,10 @@ def save_or_replace_song(
             'file': rel_file,
             'updatedAt': datetime.now(timezone.utc).isoformat(),
         })
+        if hidden:
+            matched['hidden'] = True
+        else:
+            matched.pop('hidden', None)
         save_library_songs(INDEX_PATH, songs)
         return rel_file, True
 
@@ -75,6 +84,8 @@ def save_or_replace_song(
         'file': rel_file,
         'updatedAt': datetime.now(timezone.utc).isoformat(),
     }
+    if hidden:
+        entry['hidden'] = True
     songs.insert(0, entry)
     save_library_songs(INDEX_PATH, songs)
     return rel_file, False
@@ -104,9 +115,15 @@ def apply_chord_decisions(
     if part is None:
         return xml_text, 0
     measures = part.findall('measure')
-    divisions = 4
-    applied = 0
+    div_by_measure: list[int] = []
+    cur_div = 4
+    for m_el in measures:
+        div_el = m_el.find('attributes/divisions')
+        if div_el is not None and div_el.text:
+            cur_div = max(1, int(float(div_el.text)))
+        div_by_measure.append(cur_div)
 
+    applied = 0
     for item in clarifications:
         raw_chord = decisions.get(item['id'])
         if not raw_chord:
@@ -115,15 +132,19 @@ def apply_chord_decisions(
         if not (0 <= m_idx < len(measures)):
             continue
         m_el = measures[m_idx]
-        div_el = m_el.find('attributes/divisions')
-        if div_el is not None and div_el.text:
-            divisions = max(1, int(float(div_el.text)))
+        divisions = div_by_measure[m_idx]
 
-        ans = raw_chord.strip().replace('♭', 'b').replace('♯', '#')
-        match = CHORD_RE.match(ans)
+        match = parse_chord_match(raw_chord)
         if not match:
             continue
-        offset_divs = int((item.get('beatOffset') or 0) * divisions)
+        offset_divs = int(round((item.get('beatOffset') or 0) * divisions))
+        # Replace any stale/low-confidence harmony near this beat offset instead of colliding
+        tol = max(1, divisions // 4)
+        for old_h in list(m_el.findall('harmony')):
+            old_off = int(round(float(old_h.findtext('offset') or '0')))
+            if abs(old_off - offset_divs) <= tol:
+                m_el.remove(old_h)
+
         harm_el = build_harmony_element(match, offset_divs)
         insert_pos = 0
         for child in m_el:
@@ -148,7 +169,7 @@ def apply_terminal_clarifications(xml_text: str, clarifications: list[dict]) -> 
         ans = input(f"  第 {item['measureNumber']} 小節 (OCR={item.get('ocrText')!r}, {hint}) -> ").strip()
         if not ans:
             continue
-        normalized = ans.replace('♭', 'b').replace('♯', '#')
+        normalized = normalize_chord_text(ans)
         if not CHORD_RE.match(normalized):
             print(f'    跳過：無法識別和弦格式 {ans!r}')
             continue
@@ -159,13 +180,18 @@ def apply_terminal_clarifications(xml_text: str, clarifications: list[dict]) -> 
     return updated
 
 
-def inspect_xml_stats(xml_text: str, fallback_title: str) -> tuple[str, int, int, int]:
+def inspect_xml_stats(xml_text: str, fallback_title: str, prefer_filename: bool = False) -> tuple[str, int, int, int]:
     root = ET.fromstring(xml_text)
-    title = (
+    raw_xml_title = (
         root.findtext('.//work/work-title')
         or root.findtext('.//movement-title')
-        or fallback_title
+        or ''
     ).strip()
+    is_placeholder = not raw_xml_title or bool(
+        re.match(r'^(out|untitled|score|part|clean-\d+|曲/|詞/|words\b|music\b|copyright)', raw_xml_title, re.IGNORECASE)
+    )
+    use_fallback = prefer_filename or is_placeholder
+    title = clean_song_title_from_filename(fallback_title if use_fallback else raw_xml_title)
     parts = root.findall('.//part')
     parts_count = max(1, len(parts))
     measures_count = len(parts[0].findall('measure')) if parts else 1
@@ -184,6 +210,8 @@ def main() -> int:
     ap.add_argument('files', nargs='+', help='PDF, image(s), or .musicxml/.xml file')
     ap.add_argument('--title', help='Override song title')
     ap.add_argument('--replace', action='store_true', help='Replace existing song with the same title')
+    ap.add_argument('--hidden', action='store_true', help='Mark song as hidden in library index.json')
+    ap.add_argument('--gui', action='store_true', help='Run without terminal prompts and use browser GUI for confirmation & actions')
     ap.add_argument('--push', action='store_true', help='Automatically git commit and push library/')
     ap.add_argument('--no-prompt', action='store_true', help='Skip interactive prompts')
     ap.add_argument('--terminal-confirm', action='store_true', help='Use terminal text prompt instead of browser visual UI')
@@ -206,7 +234,8 @@ def main() -> int:
             print('提醒：略過自動 git pull（可能離線或尚無遠端分支），將直接寫入本地曲庫。')
 
     print(f'=== Singphony 樂譜匯入工具（共 {len(in_paths)} 個檔案）===')
-    if len(in_paths) == 1 and in_paths[0].suffix.lower() in ('.musicxml', '.xml'):
+    is_xml_input = len(in_paths) == 1 and in_paths[0].suffix.lower() in ('.musicxml', '.xml')
+    if is_xml_input:
         xml_text = in_paths[0].read_text(encoding='utf-8')
         clarifications = []
         detected_bpm = None
@@ -220,9 +249,95 @@ def main() -> int:
             detected_bpm = res['tempo']
             print(f"辨識完成：{res['pages_processed']} 頁，偵測速度={detected_bpm or '預設'}")
 
-    default_title, bpm, parts_count, measures_count = inspect_xml_stats(xml_text, in_paths[0].stem)
+    default_title, bpm, parts_count, measures_count = inspect_xml_stats(
+        xml_text, in_paths[0].stem, prefer_filename=not is_xml_input
+    )
     if detected_bpm:
         bpm = detected_bpm
+
+    def finalize_xml_with_title(raw_xml: str, final_title: str) -> str:
+        xroot = ET.fromstring(raw_xml)
+        wk = xroot.find('work')
+        if wk is None:
+            wk = ET.Element('work')
+            xroot.insert(0, wk)
+        wt_el = wk.find('work-title')
+        if wt_el is None:
+            wt_el = ET.SubElement(wk, 'work-title')
+        wt_el.text = final_title
+        return ET.tostring(xroot, encoding='unicode', xml_declaration=True)
+
+    if args.gui:
+        songs_existing = load_library_songs(INDEX_PATH)
+        existing_titles = [
+            (s.get('title') or '').strip()
+            for s in songs_existing
+            if isinstance(s, dict) and (s.get('title') or '').strip()
+        ]
+        notify_bin = shutil.which('notify-send')
+
+        def notify_desktop(summary: str, body: str) -> None:
+            if notify_bin:
+                subprocess.Popen(
+                    [notify_bin, summary, body],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+
+        def on_gui_submit(sub: dict) -> str:
+            action = sub.get('action', 'save')
+            if action == 'cancel':
+                notify_desktop('Singphony 已取消匯入', '未更動曲庫。')
+                return '已取消匯入，未更動任何曲庫檔案。'
+
+            sub_title = (sub.get('title') or args.title or default_title).strip()
+            sub_hidden = bool(sub.get('hidden'))
+            sub_replace = bool(sub.get('replace'))
+            updated_xml, _ = apply_chord_decisions(xml_text, clarifications, sub.get('decisions') or {})
+            final_gui_xml = finalize_xml_with_title(updated_xml, sub_title)
+
+            rel_path, was_replaced = save_or_replace_song(
+                title=sub_title,
+                final_xml=final_gui_xml,
+                bpm=bpm,
+                parts_count=parts_count,
+                measures_count=measures_count,
+                replace_existing=sub_replace,
+                hidden=sub_hidden,
+            )
+            target_lbl = '隱藏曲庫' if sub_hidden else '公開曲庫'
+
+            if action == 'push':
+                verb = 'replace' if was_replaced else 'add'
+                git_publish_library(ROOT_DIR, f'library: {verb} {sub_title}')
+                notify_desktop('Singphony 已推上 GitHub', f'「{sub_title}」({target_lbl}) 約 30–60 秒後可播放')
+                return f'✅ 已儲存「{sub_title}」至{target_lbl}並推送至 GitHub！'
+
+            if action == 'tune':
+                subprocess.Popen(
+                    [sys.executable, str(ROOT_DIR / 'tools' / 'tune_song.py'), str((ROOT_DIR / rel_path).resolve())],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                notify_desktop('Singphony 已開啟微調器', f'「{sub_title}」已儲存至{target_lbl}')
+                return f'✅ 已儲存「{sub_title}」至{target_lbl}，並已開啟微調編輯器！'
+
+            notify_desktop('Singphony 已儲存至本機', f'「{sub_title}」({target_lbl})')
+            return f'✅ 已儲存「{sub_title}」至本機{target_lbl}（尚未推送至 GitHub）。'
+
+        run_visual_confirmation(
+            clarifications,
+            default_title=args.title or default_title,
+            validate_chord=lambda c: bool(parse_chord_match(c)),
+            gui_mode=True,
+            stats_text=f'{parts_count} 聲部 · {measures_count} 小節 · 預設 {bpm} BPM',
+            existing_titles=existing_titles,
+            default_hidden=args.hidden,
+            default_replace=args.replace,
+            on_submit=on_gui_submit,
+        )
+        return 0
 
     visual_title_override = None
     if clarifications and not args.no_prompt:
@@ -232,7 +347,7 @@ def main() -> int:
             decisions, visual_title_override, fell_back = run_visual_confirmation(
                 clarifications,
                 default_title=args.title or default_title,
-                validate_chord=lambda c: bool(CHORD_RE.match(c)),
+                validate_chord=lambda c: bool(parse_chord_match(c)),
             )
             if fell_back:
                 print('已略過和弦確認，直接繼續。')
@@ -246,16 +361,7 @@ def main() -> int:
         if entered:
             title = entered
 
-    root = ET.fromstring(xml_text)
-    work = root.find('work')
-    if work is None:
-        work = ET.Element('work')
-        root.insert(0, work)
-    wt = work.find('work-title')
-    if wt is None:
-        wt = ET.SubElement(work, 'work-title')
-    wt.text = title
-    final_xml = ET.tostring(root, encoding='unicode', xml_declaration=True)
+    final_xml = finalize_xml_with_title(xml_text, title)
 
     songs_existing = load_library_songs(INDEX_PATH)
     has_dup = any(isinstance(s, dict) and (s.get('title') or '').strip() == title for s in songs_existing)
@@ -271,8 +377,10 @@ def main() -> int:
         parts_count=parts_count,
         measures_count=measures_count,
         replace_existing=do_replace,
+        hidden=args.hidden,
     )
-    action_label = '已覆蓋更新曲庫' if replaced else '已儲存至曲庫'
+    target_lib = '隱藏曲庫' if args.hidden else '公開曲庫'
+    action_label = f'已覆蓋更新{target_lib}' if replaced else f'已儲存至{target_lib}'
     print(f'\n{action_label}：{rel_file}（{parts_count} 聲部 · {measures_count} 小節）')
 
     do_push = args.push

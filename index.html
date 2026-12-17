@@ -7,24 +7,54 @@
   <meta name="description" content="Sing along with scores — vocal part spotlight, chord backing, tempo control, and measure A-B loop." />
   <meta name="author" content="innofadee" />
 
-  <meta name="theme-color" content="#0d0f17" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="theme-color" id="themeColorMeta" content="#0d0f17" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Singphony" />
   <meta name="mobile-web-app-capable" content="yes" />
 
+  <script>
+    (function () {
+      try {
+        var mode = localStorage.getItem('singphony_theme') || 'auto';
+        var eff = mode === 'light' || mode === 'dark'
+          ? mode
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.dataset.theme = eff;
+        var meta = document.getElementById('themeColorMeta');
+        if (meta) meta.content = eff === 'light' ? '#f3f5fa' : '#0d0f17';
+      } catch (e) {}
+    })();
+  </script>
+
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg?v=24" />
-  <link rel="apple-touch-icon" href="./icons/icon.svg?v=24" />
-  <link rel="stylesheet" href="./styles.css?v=24" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg?v=37" />
+  <link rel="apple-touch-icon" href="./icons/icon.svg?v=37" />
+  <link rel="stylesheet" href="./styles.css?v=37" />
 </head>
 <body>
+  <!-- Branded Launch Splash (2.5s intro with basic info & Psalm 95:1 RCUV) -->
+  <div class="launch-splash" id="launchSplash" role="dialog" aria-label="Singphony 啟動畫面">
+    <div class="launch-splash-inner">
+      <img class="launch-splash-icon" src="./icons/icon.svg?v=37" alt="Singphony" width="92" height="92" />
+      <div class="launch-splash-name">SINGPHONY</div>
+      <div class="launch-splash-sub">分部練唱・和弦伴奏・A-B 循環 · v1.0.0</div>
+      <blockquote class="launch-splash-verse">
+        <p>來啊，我們要向耶和華歌唱，向拯救我們的磐石歡呼！</p>
+        <footer>—— 詩篇 95:1（和修本）</footer>
+      </blockquote>
+      <div class="launch-splash-hint">點擊任意處立即開始</div>
+    </div>
+  </div>
+
   <div class="app">
     <!-- Slim Top Title Bar -->
     <header class="topbar">
-      <div class="brand">
-        <img class="brand-icon" src="./icons/icon.svg?v=24" alt="" width="18" height="18" />
-        <span class="brand-title">SINGPHONY <span class="badge">v0.4.6</span></span>
+      <div id="brandSecretTrigger" class="brand">
+        <img class="brand-icon" src="./icons/icon.svg?v=37" alt="" width="24" height="24" />
+        <span class="brand-title">SINGPHONY <span class="badge">v1.0.0</span></span>
+        <button id="secretStatusPill" class="secret-status-pill hidden" type="button" title="點擊開啟歌單">🔓 隱藏</button>
       </div>
       <span id="scoreSubtitle" class="score-subtitle">Singphony 練唱播放器</span>
     </header>
@@ -106,39 +136,32 @@
     <section class="card loop-card">
       <div id="measureGrid" class="measure-grid" aria-label="小節時間軸（可拖曳選取 A-B 循環）"></div>
 
-      <details id="cueJumpWrap" class="inline-drawer hidden">
-        <summary class="inline-drawer-summary">
-          <span>🎤 快速進唱 / 段落跳轉</span>
+      <details id="loopSettingsDrawer" class="inline-drawer">
+        <summary class="inline-drawer-summary loop-bottom-summary">
+          <div class="loop-summary-left">
+            <span class="loop-summary-title">🔁 進唱・A-B</span>
+            <span id="loopRangeBadge" class="pill">全曲</span>
+            <button id="loopToggleBtn" class="toggle-chip loop-head-toggle" type="button" aria-pressed="false">
+              循環：關
+            </button>
+          </div>
           <span id="cueJumpCount" class="inline-drawer-tip">展開 ▾</span>
         </summary>
         <div class="inline-drawer-body">
-          <div id="cueJumpBar" class="cue-jump-bar" role="group" aria-label="快速跳轉進唱小節"></div>
-        </div>
-      </details>
+          <div id="cueJumpWrap" class="cue-jump-wrap hidden">
+            <span class="cue-jump-label">🎤 快速進唱 / 段落跳轉</span>
+            <div id="cueJumpBar" class="cue-jump-bar" role="group" aria-label="快速跳轉進唱小節"></div>
+          </div>
 
-      <div class="loop-quick-bar">
-        <div class="head-actions">
-          <span id="loopRangeBadge" class="pill">全曲</span>
-          <button id="loopToggleBtn" class="toggle-chip loop-head-toggle" type="button" aria-pressed="false">
-            循環：關
-          </button>
-        </div>
-        <div class="loop-quick-actions">
-          <button id="pickLoopBtn" class="chip-small" type="button">點兩格設 A-B</button>
-          <button id="setHereABtn" class="chip-small" type="button">設A</button>
-          <button id="setHereBBtn" class="chip-small" type="button">設B</button>
-          <button id="clearLoopBtn" class="link-btn" type="button">重設</button>
-        </div>
-      </div>
+          <div class="loop-quick-actions">
+            <button id="pickLoopBtn" class="chip-small" type="button">點兩格設 A-B</button>
+            <button id="setHereABtn" class="chip-small" type="button">設A</button>
+            <button id="setHereBBtn" class="chip-small" type="button">設B</button>
+            <button id="clearLoopBtn" class="link-btn" type="button">重設</button>
+          </div>
 
-      <p class="hint-text hidden" id="loopHint"></p>
+          <p class="hint-text hidden" id="loopHint"></p>
 
-      <details id="loopSettingsDrawer" class="inline-drawer">
-        <summary class="inline-drawer-summary loop-bottom-summary">
-          <span>⚙️ 手動輸入小節數字</span>
-          <span class="inline-drawer-tip">展開輸入 A / B ▾</span>
-        </summary>
-        <div class="inline-drawer-body">
           <div class="loop-inputs">
             <label class="loop-field">
               <span>起點小節 (A)</span>
@@ -156,9 +179,22 @@
     <!-- 5. Collapsible Advanced Settings -->
     <details id="advancedDrawer" class="card drawer-card">
       <summary class="drawer-summary">
-        <span>⚙️ 進階設定（移調、詳細速度、和弦型態、聲部混音）</span>
+        <span>⚙️ 進階設定（主題、移調、詳細速度、和弦、混音）</span>
       </summary>
       <div class="drawer-body advanced-stack">
+        <!-- Theme Selector -->
+        <div class="sub-section theme-sub-section">
+          <div class="card-head">
+            <h3>外觀主題</h3>
+            <span id="themeModeBadge" class="pill">跟隨手機</span>
+          </div>
+          <div id="themeModeBar" class="theme-seg-bar" role="group" aria-label="外觀主題選擇">
+            <button class="theme-seg-btn" data-theme-opt="auto" type="button">跟隨手機</button>
+            <button class="theme-seg-btn" data-theme-opt="dark" type="button">深色模式</button>
+            <button class="theme-seg-btn" data-theme-opt="light" type="button">淺色模式</button>
+          </div>
+        </div>
+
         <!-- Tempo & Transpose -->
         <div class="sub-section">
           <div class="card-head">
@@ -231,7 +267,7 @@
     </details>
 
     <footer class="footer">
-      Singphony v0.4.6 · by innofadee
+      Singphony v1.0.0 · by innofadee
     </footer>
   </div>
 
@@ -252,12 +288,42 @@
       <div class="modal-section">
         <div class="modal-section-head">
           <span>🎼 曲庫歌單</span>
+          <span id="hiddenSongsBadge" class="pill hidden">🔓 含隱藏</span>
         </div>
         <div id="publicSongList" class="song-list"></div>
+      </div>
+      <div class="modal-section modal-display-section">
+        <div class="modal-section-head">
+          <span>🔤 畫面字體大小</span>
+        </div>
+        <button id="modalLargeTextBtn" class="btn modal-display-btn" type="button" aria-pressed="false">
+          🔍 使用大字模式
+        </button>
       </div>
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=24"></script>
+  <!-- First-Launch Font Size Prompt -->
+  <div id="firstLaunchModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="選擇顯示字體大小">
+    <div class="modal-card first-launch-card">
+      <div class="modal-head">
+        <h2>👋 歡迎使用 Singphony</h2>
+      </div>
+      <p class="first-launch-desc">請選擇最適合您閱讀的唱譜字體大小：</p>
+      <div class="first-launch-choices">
+        <button id="chooseNormalTextBtn" class="choice-card-btn" type="button">
+          <span class="choice-card-title">標準字體（預設）</span>
+          <span class="choice-card-sub">顯示 4 行小節預覽與音名標記</span>
+        </button>
+        <button id="chooseLargeTextBtn" class="choice-card-btn choice-card-large" type="button">
+          <span class="choice-card-title">大字模式（推薦長輩）</span>
+          <span class="choice-card-sub">2 行大字唱名與歌詞，清晰易讀</span>
+        </button>
+      </div>
+      <p class="hint-text first-launch-tip">💡 設定會自動儲存，之後隨時可於「選歌選單」內更改。</p>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js?v=37"></script>
 </body>
 </html>

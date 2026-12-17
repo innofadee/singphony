@@ -5,15 +5,26 @@ const KIND_MAP = {
   minor: 'm',
   dominant: '7',
   'major-seventh': 'maj7',
+  'major-ninth': 'maj9',
   'minor-seventh': 'm7',
+  'minor-sixth': 'm6',
+  'minor-ninth': 'm9',
+  'major-minor': 'm(maj7)',
   diminished: 'dim',
   'diminished-seventh': 'dim7',
   'half-diminished': 'm7b5',
   augmented: 'aug',
   'suspended-fourth': 'sus4',
   'suspended-second': 'sus2',
+  'major-sixth': '6',
+  'dominant-ninth': '9',
   power: '5',
 };
+
+const VALID_TEXT_QUALITIES = new Set([
+  'maj9', 'maj7', 'm(maj7)', 'm7b5', 'm9', 'm7', 'm6', 'madd9', 'm',
+  'dim7', 'dim', 'aug', '7sus4', '9sus4', '7sus2', 'sus4', 'sus2', 'add9', 'add2', '7', '6', '9', '5',
+]);
 
 function stepAlterToPc(step, alter = 0) {
   const base = STEP_TO_SEMITONE[step] ?? 0;
@@ -33,8 +44,24 @@ function parseHarmonyNode(harmonyEl, preferFlat) {
   const rootAlter = parseInt(harmonyEl.querySelector('root > root-alter')?.textContent || '0', 10) || 0;
   const rootPc = stepAlterToPc(rootStep, rootAlter);
 
-  const kindRaw = harmonyEl.querySelector('kind')?.textContent?.trim() || 'major';
-  const quality = KIND_MAP[kindRaw] ?? '';
+  const kindEl = harmonyEl.querySelector('kind');
+  const kindRaw = kindEl?.textContent?.trim() || 'major';
+  const kindTextAttr = (kindEl?.getAttribute('text') || '').trim().toLowerCase().replace(/^sus$/, 'sus4');
+  let quality = VALID_TEXT_QUALITIES.has(kindTextAttr) ? kindTextAttr : (KIND_MAP[kindRaw] ?? '');
+
+  // Support MusicXML <degree> alterations (e.g. add9 or 7sus4 exported by MuseScore/Finale)
+  const degrees = Array.from(harmonyEl.querySelectorAll('degree')).map((deg) => ({
+    val: parseInt(deg.querySelector('degree-value')?.textContent || '0', 10),
+    type: (deg.querySelector('degree-type')?.textContent || '').trim().toLowerCase(),
+  }));
+  if (!VALID_TEXT_QUALITIES.has(kindTextAttr)) {
+    const hasAdd9 = degrees.some((d) => d.val === 9 && d.type === 'add');
+    const hasAdd4 = degrees.some((d) => d.val === 4 && d.type === 'add');
+    const hasSub3 = degrees.some((d) => d.val === 3 && d.type === 'subtract');
+    if (quality === '7' && hasAdd4 && hasSub3) quality = '7sus4';
+    else if (quality === '' && hasAdd9) quality = 'add9';
+    else if (quality === 'm' && hasAdd9) quality = 'madd9';
+  }
 
   const bassStep = harmonyEl.querySelector('bass > bass-step')?.textContent?.trim();
   let bassPc = null;
@@ -348,7 +375,7 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
         const lyricText = child.querySelector('lyric > text')?.textContent?.trim() || '';
         if (lyricText) hasLyrics = true;
 
-        const tieEls = Array.from(child.querySelectorAll('tie'));
+        const tieEls = Array.from(child.querySelectorAll('tie, notations > tied'));
         const hasTieStop = tieEls.some((t) => t.getAttribute('type') === 'stop');
         const hasTieStart = tieEls.some((t) => t.getAttribute('type') === 'start');
 

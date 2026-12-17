@@ -35,8 +35,38 @@ class SingphonyApp {
     this.activeSongId = null;
     this.spotlightPartId = null;
     this.publicSongs = [];
+    this.largeTextMode = false;
+    this.showHiddenSongs = false;
+    this.themeMode = 'auto';
+    this.brandTapCount = 0;
+    this.brandTapTimer = null;
+    this.modalGuardUntil = 0;
+    this.secretCooldownUntil = 0;
+    try {
+      this.largeTextMode = localStorage.getItem('singphony_large_text') === '1';
+      this.showHiddenSongs = localStorage.getItem('singphony_show_hidden') === '1';
+      const savedTheme = localStorage.getItem('singphony_theme');
+      if (savedTheme === 'auto' || savedTheme === 'dark' || savedTheme === 'light') {
+        this.themeMode = savedTheme;
+      }
+    } catch {
+      this.largeTextMode = false;
+      this.showHiddenSongs = false;
+      this.themeMode = 'auto';
+    }
 
     this.el = {
+      themeColorMeta: document.getElementById('themeColorMeta'),
+      themeModeBadge: document.getElementById('themeModeBadge'),
+      themeModeBar: document.getElementById('themeModeBar'),
+      launchSplash: document.getElementById('launchSplash'),
+      brandSecretTrigger: document.getElementById('brandSecretTrigger'),
+      secretStatusPill: document.getElementById('secretStatusPill'),
+      modalLargeTextBtn: document.getElementById('modalLargeTextBtn'),
+      hiddenSongsBadge: document.getElementById('hiddenSongsBadge'),
+      firstLaunchModal: document.getElementById('firstLaunchModal'),
+      chooseNormalTextBtn: document.getElementById('chooseNormalTextBtn'),
+      chooseLargeTextBtn: document.getElementById('chooseLargeTextBtn'),
       songPickerBtn: document.getElementById('songPickerBtn'),
       activePartPill: document.getElementById('activePartPill'),
       songPartModal: document.getElementById('songPartModal'),
@@ -82,6 +112,7 @@ class SingphonyApp {
       clearLoopBtn: document.getElementById('clearLoopBtn'),
       loopStartInput: document.getElementById('loopStartInput'),
       loopEndInput: document.getElementById('loopEndInput'),
+      loopSettingsDrawer: document.getElementById('loopSettingsDrawer'),
       cueJumpWrap: document.getElementById('cueJumpWrap'),
       cueJumpCount: document.getElementById('cueJumpCount'),
       cueJumpBar: document.getElementById('cueJumpBar'),
@@ -99,9 +130,13 @@ class SingphonyApp {
     };
 
     this.initSingingRows();
+    this.applyThemeMode(this.themeMode, false);
+    this.applyLargeTextMode(this.largeTextMode, false);
+    this.syncSecretBrandUI();
     this.bindEvents();
     this.bindMeasureGridDrag();
     this.registerServiceWorker();
+    this.initLaunchSplash();
     this.loadPublicLibrary();
   }
 
@@ -116,7 +151,7 @@ class SingphonyApp {
       window.location.reload();
     });
 
-    navigator.serviceWorker.register('./sw.js').then((reg) => {
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
@@ -224,10 +259,50 @@ class SingphonyApp {
       this.el.chordVolValue.textContent = `${pct}%`;
     });
 
+    if (this.el.themeModeBar) {
+      this.el.themeModeBar.querySelectorAll('[data-theme-opt]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.applyThemeMode(btn.dataset.themeOpt || 'auto', true);
+        });
+      });
+    }
+    if (window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: light)');
+      const onOsThemeChange = () => {
+        if (this.themeMode === 'auto') this.applyThemeMode('auto', false);
+      };
+      if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onOsThemeChange);
+      else if (typeof mq.addListener === 'function') mq.addListener(onOsThemeChange);
+    }
+
     this.el.songPickerBtn.addEventListener('click', () => this.openSongModal(true));
+    if (this.el.modalLargeTextBtn) {
+      this.el.modalLargeTextBtn.addEventListener('click', () => {
+        this.applyLargeTextMode(!this.largeTextMode, true);
+      });
+    }
+    if (this.el.brandSecretTrigger) {
+      this.el.brandSecretTrigger.addEventListener('click', () => this.handleBrandTap());
+    }
+    if (this.el.secretStatusPill) {
+      this.el.secretStatusPill.addEventListener('click', (e) => {
+        if (!this.showHiddenSongs) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.openSongModal(true);
+      });
+    }
+    if (this.el.chooseNormalTextBtn) {
+      this.el.chooseNormalTextBtn.addEventListener('click', () => this.finishFirstLaunchChoice(false));
+    }
+    if (this.el.chooseLargeTextBtn) {
+      this.el.chooseLargeTextBtn.addEventListener('click', () => this.finishFirstLaunchChoice(true));
+    }
     this.el.closeModalBtn.addEventListener('click', () => this.openSongModal(false));
     this.el.songPartModal.addEventListener('click', (e) => {
-      if (e.target === this.el.songPartModal) this.openSongModal(false);
+      if (e.target === this.el.songPartModal && Date.now() >= (this.modalGuardUntil || 0)) {
+        this.openSongModal(false);
+      }
     });
 
     window.addEventListener('keydown', (e) => {
@@ -242,8 +317,196 @@ class SingphonyApp {
     });
   }
 
+  applyThemeMode(mode, persist = true) {
+    const clean = mode === 'dark' || mode === 'light' ? mode : 'auto';
+    this.themeMode = clean;
+    const osLight = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+    const effective = clean === 'auto' ? (osLight ? 'light' : 'dark') : clean;
+    document.documentElement.dataset.theme = effective;
+    if (this.el.themeColorMeta) {
+      this.el.themeColorMeta.content = effective === 'light' ? '#f3f5fa' : '#0d0f17';
+    }
+    if (this.el.themeModeBadge) {
+      this.el.themeModeBadge.textContent =
+        clean === 'auto' ? `跟隨手機 (${effective === 'light' ? '淺' : '深'})` : clean === 'light' ? '淺色模式' : '深色模式';
+    }
+    if (this.el.themeModeBar) {
+      this.el.themeModeBar.querySelectorAll('[data-theme-opt]').forEach((btn) => {
+        const active = btn.dataset.themeOpt === clean;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+    }
+    if (persist) {
+      try {
+        localStorage.setItem('singphony_theme', clean);
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+  }
+
   openSongModal(show) {
+    if (show) {
+      this.modalGuardUntil = Date.now() + 750;
+    }
     this.el.songPartModal.classList.toggle('hidden', !show);
+  }
+
+  applyLargeTextMode(enabled, persist = true) {
+    this.largeTextMode = Boolean(enabled);
+    document.body.classList.toggle('large-text-mode', this.largeTextMode);
+    if (this.el.modalLargeTextBtn) {
+      this.el.modalLargeTextBtn.classList.toggle('active', this.largeTextMode);
+      this.el.modalLargeTextBtn.setAttribute('aria-pressed', String(this.largeTextMode));
+      this.el.modalLargeTextBtn.textContent = this.largeTextMode
+        ? '✅ 已啟用大字模式（點此切回標準字體）'
+        : '🔍 使用大字模式';
+    }
+    if (persist) {
+      try {
+        localStorage.setItem('singphony_large_text', this.largeTextMode ? '1' : '0');
+        localStorage.setItem('singphony_text_onboarded', '1');
+      } catch {
+        // Ignore storage restrictions
+      }
+      if (this.score) {
+        this.engine.emitProgress(this.engine.getCurrentBeat());
+      }
+    }
+  }
+
+  initLaunchSplash() {
+    const splash = this.el.launchSplash;
+    if (!splash) {
+      this.maybePromptFirstLaunch();
+      return;
+    }
+
+    let dismissed = false;
+    let splashTimer = null;
+    const dismiss = () => {
+      if (dismissed) return;
+      dismissed = true;
+      clearTimeout(splashTimer);
+      splash.classList.add('is-leaving');
+      setTimeout(() => {
+        splash.classList.add('hidden');
+        this.maybePromptFirstLaunch();
+      }, 280);
+    };
+
+    splashTimer = setTimeout(dismiss, 2500);
+    splash.addEventListener('pointerdown', dismiss, { once: true });
+    splash.addEventListener('click', dismiss, { once: true });
+  }
+
+  maybePromptFirstLaunch() {
+    if (!this.el.firstLaunchModal) return;
+    let needsPrompt = false;
+    try {
+      needsPrompt =
+        localStorage.getItem('singphony_text_onboarded') !== '1' &&
+        localStorage.getItem('singphony_large_text') === null;
+    } catch {
+      needsPrompt = false;
+    }
+    if (needsPrompt) {
+      this.el.firstLaunchModal.classList.remove('hidden');
+    }
+  }
+
+  finishFirstLaunchChoice(useLargeText) {
+    this.applyLargeTextMode(useLargeText, true);
+    if (this.el.firstLaunchModal) {
+      this.el.firstLaunchModal.classList.add('hidden');
+    }
+    this.showStatus(
+      useLargeText
+        ? '已啟用大字模式（日後可於「選歌選單」內更改）'
+        : '已使用標準字體（日後可於「選歌選單」內更改）'
+    );
+  }
+
+  syncSecretBrandUI() {
+    if (this.el.brandSecretTrigger) {
+      this.el.brandSecretTrigger.classList.toggle('has-secret-unlocked', this.showHiddenSongs);
+    }
+    if (this.el.secretStatusPill) {
+      if (this.showHiddenSongs) {
+        this.el.secretStatusPill.textContent = '🔓 隱藏';
+        this.el.secretStatusPill.classList.remove('is-counting', 'hidden');
+      } else {
+        this.el.secretStatusPill.classList.add('hidden');
+        this.el.secretStatusPill.classList.remove('is-counting');
+      }
+    }
+  }
+
+  triggerSecretVisualFeedback(unlocked) {
+    const triggerEl = this.el.brandSecretTrigger;
+    if (triggerEl) {
+      triggerEl.classList.remove('secret-warmup', 'secret-unlocked-flash', 'secret-locked-flash');
+      void triggerEl.offsetWidth;
+      triggerEl.classList.add(unlocked ? 'secret-unlocked-flash' : 'secret-locked-flash');
+    }
+    if (this.el.hiddenSongsBadge && unlocked) {
+      this.el.hiddenSongsBadge.classList.remove('secret-badge-pop');
+      void this.el.hiddenSongsBadge.offsetWidth;
+      this.el.hiddenSongsBadge.classList.add('secret-badge-pop');
+    }
+  }
+
+  handleBrandTap() {
+    if (Date.now() < this.secretCooldownUntil) return;
+    this.brandTapCount += 1;
+    clearTimeout(this.brandTapTimer);
+    if (this.brandTapCount >= 7) {
+      this.brandTapCount = 0;
+      this.secretCooldownUntil = Date.now() + 750;
+      this.showHiddenSongs = !this.showHiddenSongs;
+      try {
+        localStorage.setItem('singphony_show_hidden', this.showHiddenSongs ? '1' : '0');
+      } catch {
+        // Ignore storage restrictions
+      }
+      this.syncSecretBrandUI();
+      this.renderPublicLibrary();
+      this.triggerSecretVisualFeedback(this.showHiddenSongs);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(this.showHiddenSongs ? [40, 45, 85] : [35]);
+      }
+      if (this.showHiddenSongs) {
+        this.openSongModal(true);
+      }
+      return;
+    }
+    if (this.brandTapCount >= 5) {
+      const remain = 7 - this.brandTapCount;
+      if (this.el.secretStatusPill) {
+        this.el.secretStatusPill.textContent = `· ${remain}`;
+        this.el.secretStatusPill.classList.add('is-counting');
+        this.el.secretStatusPill.classList.remove('hidden');
+      }
+      if (this.el.brandSecretTrigger) {
+        this.el.brandSecretTrigger.classList.remove('secret-warmup');
+        void this.el.brandSecretTrigger.offsetWidth;
+        this.el.brandSecretTrigger.classList.add('secret-warmup');
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(14);
+      }
+    }
+    this.brandTapTimer = setTimeout(() => {
+      this.brandTapCount = 0;
+      this.syncSecretBrandUI();
+    }, 2200);
+  }
+
+  getVisibleSongs() {
+    return this.showHiddenSongs
+      ? this.publicSongs
+      : this.publicSongs.filter((s) => !s.hidden);
   }
 
   async loadPublicLibrary() {
@@ -256,9 +519,10 @@ class SingphonyApp {
       this.publicSongs = [];
     }
     this.renderPublicLibrary();
-    if (this.publicSongs.length > 0 && !this.score) {
-      await this.openLibrarySong(this.publicSongs[0], false);
-    } else if (this.publicSongs.length === 0) {
+    const visibleSongs = this.getVisibleSongs();
+    if (visibleSongs.length > 0 && !this.score) {
+      await this.openLibrarySong(visibleSongs[0], false);
+    } else if (visibleSongs.length === 0) {
       this.openSongModal(true);
       this.el.scoreTitle.textContent = '尚未有歌曲';
       this.el.scoreSubtitle.textContent = '請先於本機匯入樂譜並推上曲庫';
@@ -267,21 +531,38 @@ class SingphonyApp {
 
   renderPublicLibrary() {
     const frag = document.createDocumentFragment();
-    if (this.publicSongs.length === 0) {
+    const visibleSongs = this.getVisibleSongs();
+    if (this.el.hiddenSongsBadge) {
+      this.el.hiddenSongsBadge.classList.toggle('hidden', !this.showHiddenSongs);
+    }
+    if (visibleSongs.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'hint-text';
       empty.textContent = '目前曲庫尚未加入歌曲，請先使用本機 Yazi (s a) 匯入並推上曲庫。';
       frag.appendChild(empty);
     } else {
-      this.publicSongs.forEach((song) => {
+      visibleSongs.forEach((song) => {
         const row = document.createElement('div');
         row.className = `song-row${this.activeSongId === song.id ? ' active' : ''}`;
         row.innerHTML = `<div class="song-info"><div class="song-name"></div><div class="song-meta"></div></div><div class="song-actions"><button type="button" class="mini-btn role-vocal">▶ 練唱</button></div>`;
-        row.querySelector('.song-name').textContent = song.title;
+        const nameEl = row.querySelector('.song-name');
+        nameEl.textContent = song.title;
+        if (song.hidden && this.showHiddenSongs) {
+          const tag = document.createElement('span');
+          tag.className = 'song-hidden-tag';
+          tag.textContent = '🔒 隱藏';
+          nameEl.appendChild(tag);
+        }
         row.querySelector('.song-meta').textContent = song.subtitle || `${song.measuresCount || '?'} 小節`;
         row.querySelector('button').addEventListener('click', () => this.openLibrarySong(song, true));
         frag.appendChild(row);
       });
+      if (this.showHiddenSongs && !this.publicSongs.some((s) => Boolean(s.hidden))) {
+        const note = document.createElement('div');
+        note.className = 'hint-text';
+        note.textContent = '已解鎖隱藏歌單模式（目前尚未有隱藏曲目，可用 Yazi s h 匯入）。';
+        frag.appendChild(note);
+      }
     }
     this.el.publicSongList.innerHTML = '';
     this.el.publicSongList.appendChild(frag);
@@ -316,7 +597,7 @@ class SingphonyApp {
     this.pickLoopStep = 0;
     this.lastActiveMeasureIdx = -1;
     this.spotlightPartId = null;
-    if (this.el.cueJumpWrap) this.el.cueJumpWrap.open = false;
+    if (this.el.loopSettingsDrawer) this.el.loopSettingsDrawer.open = false;
 
     this.el.scoreTitle.textContent = score.title;
     this.el.scoreSubtitle.textContent = score.subtitle;
@@ -519,6 +800,9 @@ class SingphonyApp {
     if (cues.length === 0) {
       this.el.cueJumpWrap.classList.add('hidden');
       this.el.cueJumpBar.innerHTML = '';
+      if (this.el.cueJumpCount) {
+        this.el.cueJumpCount.textContent = '展開 ▾';
+      }
       return;
     }
 
@@ -947,34 +1231,43 @@ class SingphonyApp {
   }
 
   buildMeasureSegments(measure, timeline) {
-    const totalSteps = Math.max(4, Math.round((measure.durationBeats || 4) * 4));
-    const notesInBar = timeline.filter((n) => n.measureIndex === measure.index);
+    const barDur = measure.durationBeats || 4;
+    const mStart = measure.startBeat;
+    const totalSteps = Math.max(4, Math.round(barDur * 4));
+    // Include notes started in an earlier measure that sustain/tie into this measure
+    const notesInBar = timeline.filter(
+      (n) =>
+        n.measureIndex === measure.index ||
+        (n.startBeat < mStart - 0.02 && n.startBeat + n.durationBeats > mStart + 0.06)
+    );
     const segments = [];
     let cursor = 0;
 
     for (const n of notesInBar) {
-      const startStep = Math.max(
-        cursor,
-        Math.min(totalSteps - 1, Math.round((n.startBeat - measure.startBeat) * 4))
-      );
+      const isTiedCont = n.startBeat < mStart - 0.02;
+      const startStep = isTiedCont
+        ? 0
+        : Math.max(cursor, Math.min(totalSteps - 1, Math.round((n.startBeat - mStart) * 4)));
       if (startStep > cursor) {
         segments.push({
           isRest: true,
           startStep: cursor,
           endStep: startStep,
           stepSpan: startStep - cursor,
-          startBeat: measure.startBeat + cursor * 0.25,
+          startBeat: mStart + cursor * 0.25,
           note: null,
         });
       }
-      const rawEnd = Math.round((n.startBeat + n.durationBeats - measure.startBeat) * 4);
+      const rawEnd = Math.round((n.startBeat + n.durationBeats - mStart) * 4);
       const endStep = Math.min(totalSteps, Math.max(startStep + 1, rawEnd));
+      if (isTiedCont && endStep <= cursor) continue;
       segments.push({
         isRest: false,
+        isTiedCont,
         startStep,
         endStep,
         stepSpan: endStep - startStep,
-        startBeat: n.startBeat,
+        startBeat: isTiedCont ? mStart : n.startBeat,
         note: n,
       });
       cursor = endStep;
@@ -986,7 +1279,7 @@ class SingphonyApp {
         startStep: cursor,
         endStep: totalSteps,
         stepSpan: totalSteps - cursor,
-        startBeat: measure.startBeat + cursor * 0.25,
+        startBeat: mStart + cursor * 0.25,
         note: null,
       });
     }
@@ -1016,7 +1309,7 @@ class SingphonyApp {
     segments.forEach((seg) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `k-note${seg.isRest ? ' is-rest' : ''}${seg.stepSpan <= 2 ? ' is-narrow' : ''}`;
+      btn.className = `k-note${seg.isRest ? ' is-rest' : ''}${seg.isTiedCont ? ' is-tied-cont' : ''}${seg.stepSpan <= 2 ? ' is-narrow' : ''}`;
       btn.style.setProperty('--note-steps', String(seg.stepSpan));
 
       const topEl = document.createElement('span');
@@ -1031,7 +1324,7 @@ class SingphonyApp {
         pitchEl.textContent = `${Number((seg.stepSpan * 0.25).toFixed(2))}拍`;
       } else {
         const info = this.formatGuideNote(seg.note, t);
-        solEl.textContent = info.solfege;
+        solEl.textContent = seg.isTiedCont ? `～${info.solfege}` : info.solfege;
         pitchEl.textContent = info.note;
       }
 
@@ -1040,7 +1333,13 @@ class SingphonyApp {
       if (hasAnyLyrics) {
         const lyrEl = document.createElement('span');
         lyrEl.className = 'k-lyric';
-        lyrEl.textContent = seg.isRest ? '' : seg.note.lyric || '·';
+        lyrEl.textContent = seg.isRest
+          ? ''
+          : seg.isTiedCont
+          ? seg.note.lyric
+            ? `～${seg.note.lyric}`
+            : '～'
+          : seg.note.lyric || '·';
         btn.appendChild(lyrEl);
       }
 
@@ -1097,9 +1396,11 @@ class SingphonyApp {
     if (!this.score || !measure || this.singingRows.length === 0) return;
     const timeline = this.engine.getGuideTimeline();
     const hasAnyLyrics = timeline.some((n) => Boolean(n.lyric));
+    const visibleCount = this.largeTextMode ? 2 : 4;
     const entries = this.getVisibleBarEntries(measure.index);
     const gridKey = [
-      entries.map((e) => `${e.measure?.index ?? -1}${e.label}`).join(','),
+      visibleCount,
+      entries.slice(0, visibleCount).map((e) => `${e.measure?.index ?? -1}${e.label}`).join(','),
       this.engine.transpose,
       this.spotlightPartId ?? 'all',
       timeline.length,
@@ -1111,10 +1412,15 @@ class SingphonyApp {
       entries.forEach((entry, rIdx) => {
         const row = this.singingRows[rIdx];
         if (!row) return;
-        row.wrap.classList.toggle('hidden', rIdx > 0 && !entry.measure && entries[rIdx - 1]?.measure === null);
+        const hideRow =
+          rIdx >= visibleCount ||
+          (rIdx > 0 && !entry.measure && entries[rIdx - 1]?.measure === null);
+        row.wrap.classList.toggle('hidden', hideRow);
         row.label.textContent = entry.label;
-        const cells = this.renderMeasureRow(row.grid, entry.measure, timeline, hasAnyLyrics);
-        if (rIdx === 0) this.curRowSegments = cells;
+        if (!hideRow) {
+          const cells = this.renderMeasureRow(row.grid, entry.measure, timeline, hasAnyLyrics);
+          if (rIdx === 0) this.curRowSegments = cells;
+        }
       });
     }
 
