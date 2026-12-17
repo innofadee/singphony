@@ -19,7 +19,8 @@ LIBRARY_DIR = ROOT_DIR / 'library'
 INDEX_PATH = LIBRARY_DIR / 'index.json'
 
 sys.path.insert(0, str(ROOT_DIR / 'tools'))
-from omr_to_musicxml import CHORD_RE, build_harmony_element, run_omr_pipeline  # noqa: E402
+from musicxml_utils import CHORD_RE, build_harmony_element  # noqa: E402
+from omr_to_musicxml import run_omr_pipeline  # noqa: E402
 from visual_confirm import run_visual_confirmation  # noqa: E402
 
 

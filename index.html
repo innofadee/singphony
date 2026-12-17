@@ -53,20 +53,12 @@
           <h1 id="scoreTitle" class="score-title">載入中…</h1>
           <div id="scoreSubtitle" class="score-subtitle">Singphony 練唱播放器</div>
         </div>
-        <div class="center-guides" aria-label="調性、和弦、目前唱音與下一音">
+        <div class="center-guides" aria-label="調性與當前和弦">
           <span class="guide-pill guide-pill-scale" id="guideKey">(C大調)</span>
           <span class="guide-pill guide-pill-chord accent-violet" title="當前和弦">
             <span id="guideChord">—</span>
           </span>
-          <span class="guide-pill guide-pill-now accent-blue" title="目前演唱音高與唱名">
-            <span id="guideNote">—</span>
-            <span id="guideSolfege" class="guide-pill-sub"></span>
-          </span>
-          <span class="guide-pill guide-pill-next" title="即將進入的下一個音">
-            <span class="guide-next-arrow">&gt;</span>
-            <span id="guideNextNote">—</span>
-            <span id="guideNextSolfege" class="guide-pill-sub"></span>
-          </span>
+          <span id="guideCountIn" class="pill countin-pill hidden">預備 1</span>
         </div>
         <div class="score-right">
           <div id="beatDots" class="beat-dots" aria-label="節拍指示"></div>
@@ -78,7 +70,9 @@
         </div>
       </div>
 
-      <div id="guideLyric" class="guide-lyric hidden"></div>
+      <div id="karaokeWrap" class="karaoke-wrap">
+        <div id="karaokeStrip" class="karaoke-strip" aria-label="唱K捲動唱名與歌詞"></div>
+      </div>
 
       <!-- Transport Controls -->
       <div class="transport-row">

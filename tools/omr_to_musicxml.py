@@ -21,30 +21,9 @@ import cv2
 import numpy as np
 from rapidocr import RapidOCR
 
-CHORD_RE = re.compile(
-    r'^([A-G])([#b]?)(maj7|maj|min|m7b5|m7|m|dim7|dim|aug|sus4|sus2|add9|7|6|9|5)?(?:/([A-G])([#b]?))?$'
-)
-AMBIGUOUS_TOKEN_RE = re.compile(r'^[A-Za-z0-9#b♭♯/]{1,6}$')
+from musicxml_utils import CHORD_RE, KIND_MAP, build_harmony_element  # noqa: E402
 
-KIND_MAP = {
-    '': 'major',
-    'maj': 'major',
-    'm': 'minor',
-    'min': 'minor',
-    '7': 'dominant',
-    'maj7': 'major-seventh',
-    'm7': 'minor-seventh',
-    'dim': 'diminished',
-    'dim7': 'diminished-seventh',
-    'm7b5': 'half-diminished',
-    'aug': 'augmented',
-    'sus4': 'suspended-fourth',
-    'sus2': 'suspended-second',
-    '5': 'power',
-    '6': 'major-sixth',
-    '9': 'dominant-ninth',
-    'add9': 'major',
-}
+AMBIGUOUS_TOKEN_RE = re.compile(r'^[A-Za-z0-9#b♭♯/]{1,6}$')
 
 
 def clean_scan(in_path: Path, out_path: Path) -> None:
@@ -189,6 +168,52 @@ def crop_to_data_url(img: np.ndarray, x1: int, y1: int, x2: int, y2: int) -> str
     return 'data:image/png;base64,' + base64.b64encode(buf.tobytes()).decode('ascii')
 
 
+def extract_staff_lyrics(ocr: RapidOCR, img: np.ndarray, x1: int, y1: int, x2: int, y2: int):
+    """Extract top CJK lyric characters below a vocal staff with estimated x-centers."""
+    h, w = img.shape[:2]
+    sh = max(40, y2 - y1)
+    band_y1 = max(0, int(y2 - 0.05 * sh))
+    band_y2 = min(h, int(y2 + 1.45 * sh))
+    if band_y2 <= band_y1 + 8:
+        return []
+    pad_x1 = max(0, x1 - 30)
+    strip = img[band_y1:band_y2, pad_x1 : min(w, x2 + 20)]
+    strip_pad = cv2.copyMakeBorder(
+        strip, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=(255, 255, 255)
+    )
+    res = ocr(strip_pad)
+    if not res or not res.txts:
+        return []
+
+    raw_items = []
+    for box, txt, score in zip(res.boxes, res.txts, res.scores):
+        if score < 0.45:
+            continue
+        chars = [c for c in txt if '\u4e00' <= c <= '\u9fff']
+        if not chars:
+            continue
+        bx1 = min(pt[0] for pt in box) - 20 + pad_x1
+        bx2 = max(pt[0] for pt in box) - 20 + pad_x1
+        cy = sum(pt[1] for pt in box) / 4.0
+        raw_items.append((cy, bx1, bx2, chars))
+
+    if not raw_items:
+        return []
+
+    # Keep only the topmost lyric verse line below the staff to avoid mixing multi-verse rows
+    top_cy = min(item[0] for item in raw_items)
+    first_line = [item for item in raw_items if item[0] <= top_cy + 0.42 * sh]
+
+    out = []
+    for _, bx1, bx2, chars in first_line:
+        span = max(8.0, bx2 - bx1)
+        step = span / len(chars)
+        for idx, ch in enumerate(chars):
+            out.append((float(bx1 + (idx + 0.5) * step), ch))
+    out.sort(key=lambda item: item[0])
+    return out
+
+
 def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs):
     h, w = img.shape[:2]
     tempo = None
@@ -206,6 +231,7 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs):
 
     staff_chords = []
     staff_suspects = []
+    staff_lyrics = []
     for (x1, y1, x2, y2) in staffs:
         sh = max(40, y2 - y1)
         band_y1 = max(0, int(y1 - 1.5 * sh))
@@ -262,32 +288,54 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs):
         suspects.sort(key=lambda s: s['cx'])
         staff_chords.append(chords)
         staff_suspects.append(suspects)
+        staff_lyrics.append(extract_staff_lyrics(ocr, img, x1, y1, x2, y2))
 
-    return tempo, staff_chords, staff_suspects
+    return tempo, staff_chords, staff_suspects, staff_lyrics
 
 
-def build_harmony_element(match: re.Match, offset_divs: int) -> ET.Element:
-    step, alter_str, quality_str, bass_step, bass_alter_str = match.groups()
-    alter_map = {'#': '1', 'b': '-1'}
+def compute_measure_edges(gray: np.ndarray, box, sys_measures) -> list[int]:
+    x1, _, x2, _ = box
+    n_m = len(sys_measures)
+    bars = detect_barlines(gray, box, expected_count=n_m)
+    start_x = x1 + int(0.06 * (x2 - x1))
+    if len(bars) == n_m:
+        return [start_x] + bars
 
-    harm = ET.Element('harmony')
-    root = ET.SubElement(harm, 'root')
-    ET.SubElement(root, 'root-step').text = step
-    if alter_str in alter_map:
-        ET.SubElement(root, 'root-alter').text = alter_map[alter_str]
+    weights = []
+    for m_el in sys_measures:
+        dur_sum = sum(
+            float(n.findtext('duration') or '0')
+            for n in m_el.findall('note')
+            if n.find('chord') is None
+        )
+        weights.append(max(0.25, dur_sum))
+    total_w = sum(weights) or 1.0
+    edges = [start_x]
+    acc_w = 0.0
+    for w_val in weights:
+        acc_w += w_val
+        edges.append(int(start_x + (x2 - start_x) * (acc_w / total_w)))
+    return edges
 
-    kind = ET.SubElement(harm, 'kind')
-    kind.text = KIND_MAP.get(quality_str or '', 'major')
 
-    if bass_step:
-        bass = ET.SubElement(harm, 'bass')
-        ET.SubElement(bass, 'bass-step').text = bass_step
-        if bass_alter_str in alter_map:
-            ET.SubElement(bass, 'bass-alter').text = alter_map[bass_alter_str]
+def inject_lyrics_for_measure(m_el: ET.Element, chars: list[str]) -> None:
+    if not chars:
+        return
+    melody_notes = []
+    for n in m_el.findall('note'):
+        if n.find('rest') is not None or n.find('chord') is not None:
+            continue
+        tie_types = {t.get('type') for t in n.findall('tie')}
+        if 'stop' in tie_types and 'start' not in tie_types:
+            continue
+        if n.find('lyric') is not None:
+            continue
+        melody_notes.append(n)
 
-    if offset_divs > 0:
-        ET.SubElement(harm, 'offset').text = str(offset_divs)
-    return harm
+    for n, ch in zip(melody_notes, chars):
+        lyr = ET.SubElement(n, 'lyric', number='1')
+        ET.SubElement(lyr, 'syllabic').text = 'single'
+        ET.SubElement(lyr, 'text').text = ch
 
 
 def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_path: Path):
@@ -324,15 +372,48 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
 
     all_staff_data = []
     detected_tempo = None
-    for tempo, gray, staffs, chords_list, suspects_list in page_infos:
+    for tempo, gray, staffs, chords_list, suspects_list, lyrics_list in page_infos:
         if detected_tempo is None and tempo is not None:
             detected_tempo = tempo
-        for box, chords, suspects in zip(staffs, chords_list, suspects_list):
-            all_staff_data.append((gray, box, chords, suspects))
+        for box, chords, suspects, lyrics in zip(staffs, chords_list, suspects_list, lyrics_list):
+            all_staff_data.append((gray, box, chords, suspects, lyrics))
 
     if detected_tempo and measures:
         sound = ET.Element('sound', tempo=str(detected_tempo))
         measures[0].insert(0, sound)
+
+    # Inject lyrics for vocal parts across all systems (works for both single-line and multi-part scores)
+    stave_counts = [
+        max(1, int(float(p.findtext('.//attributes/staves') or '1')))
+        for p in parts
+    ]
+    staves_per_sys = sum(stave_counts)
+    if systems and staves_per_sys > 0 and len(all_staff_data) >= len(systems) * staves_per_sys:
+        staff_offset = 0
+        for p_idx, p_el in enumerate(parts):
+            p_id = p_el.get('id', '')
+            p_name = (root.findtext(f'.//score-part[@id="{p_id}"]/part-name') or '').lower()
+            is_piano = stave_counts[p_idx] >= 2 or bool(re.search(r'(piano|pno|伴奏|鋼琴)', p_name))
+            if not is_piano:
+                p_measures = p_el.findall('measure')
+                m_cursor = 0
+                for sys_idx, sys_measures in enumerate(systems):
+                    staff_idx = sys_idx * staves_per_sys + staff_offset
+                    gray, box, _, _, lyrics = all_staff_data[staff_idx]
+                    n_m = len(sys_measures)
+                    sys_p_measures = p_measures[m_cursor : m_cursor + n_m]
+                    m_cursor += n_m
+                    if not lyrics or not sys_p_measures:
+                        continue
+                    edges = compute_measure_edges(gray, box, sys_p_measures)
+                    remaining_lyr = list(lyrics)
+                    for m_idx, pm_el in enumerate(sys_p_measures):
+                        mx1, mx2 = edges[m_idx], edges[m_idx + 1]
+                        left_tol = 35 if m_idx == 0 else 16
+                        m_chars = [ch for (cx, ch) in remaining_lyr if (mx1 - left_tol) <= cx < (mx2 - 12)]
+                        remaining_lyr = [item for item in remaining_lyr if not ((mx1 - left_tol) <= item[0] < (mx2 - 12))]
+                        inject_lyrics_for_measure(pm_el, m_chars)
+            staff_offset += stave_counts[p_idx]
 
     clarifications = []
     empty_chord_measures = []
@@ -345,30 +426,9 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
         for sys_measures in systems:
             if sys_cursor >= len(all_staff_data):
                 break
-            gray, box, chords, suspects = all_staff_data[sys_cursor]
+            gray, box, chords, suspects, _ = all_staff_data[sys_cursor]
             sys_cursor += 1
-            x1, _, x2, _ = box
-            n_m = len(sys_measures)
-            bars = detect_barlines(gray, box, expected_count=n_m)
-
-            start_x = x1 + int(0.06 * (x2 - x1))
-            if len(bars) == n_m:
-                edges = [start_x] + bars
-            else:
-                weights = []
-                for m_el in sys_measures:
-                    dur_sum = sum(
-                        float(n.findtext('duration') or '0')
-                        for n in m_el.findall('note')
-                        if n.find('chord') is None
-                    )
-                    weights.append(max(0.25, dur_sum))
-                total_w = sum(weights) or 1.0
-                edges = [start_x]
-                acc_w = 0.0
-                for w_val in weights:
-                    acc_w += w_val
-                    edges.append(int(start_x + (x2 - start_x) * (acc_w / total_w)))
+            edges = compute_measure_edges(gray, box, sys_measures)
 
             for m_idx, m_el in enumerate(sys_measures):
                 div_el = m_el.find('attributes/divisions')
@@ -514,8 +574,8 @@ def run_omr_pipeline(
                 continue
 
             page_xmls.append(page_xml)
-            tempo, chords_list, suspects_list = extract_tempo_and_chords(ocr, img, staffs)
-            page_infos.append((tempo, gray, staffs, chords_list, suspects_list))
+            tempo, chords_list, suspects_list, lyrics_list = extract_tempo_and_chords(ocr, img, staffs)
+            page_infos.append((tempo, gray, staffs, chords_list, suspects_list, lyrics_list))
 
         if not page_xmls:
             raise RuntimeError('樂譜中未偵測到任何五線譜，請確認圖片清晰度或重新拍攝。')

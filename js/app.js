@@ -25,6 +25,8 @@ class SingphonyApp {
     this.keyInfo = null;
     this.pickLoopStep = 0; // 0 = off, 1 = picking A, 2 = picking B
     this.lastActiveMeasureIdx = -1;
+    this.karaokeEls = [];
+    this.lastKaraokeTarget = -1;
     this.activeSongId = null;
     this.spotlightPartId = null;
     this.publicSongs = [];
@@ -40,13 +42,10 @@ class SingphonyApp {
       currentMeasureLabel: document.getElementById('currentMeasureLabel'),
       totalMeasuresLabel: document.getElementById('totalMeasuresLabel'),
 
-      guideNote: document.getElementById('guideNote'),
-      guideSolfege: document.getElementById('guideSolfege'),
-      guideNextNote: document.getElementById('guideNextNote'),
-      guideNextSolfege: document.getElementById('guideNextSolfege'),
       guideChord: document.getElementById('guideChord'),
       guideKey: document.getElementById('guideKey'),
-      guideLyric: document.getElementById('guideLyric'),
+      guideCountIn: document.getElementById('guideCountIn'),
+      karaokeStrip: document.getElementById('karaokeStrip'),
       beatDots: document.getElementById('beatDots'),
       bpmInlineVal: document.getElementById('bpmInlineVal'),
       timeSigBadge: document.getElementById('timeSigBadge'),
@@ -292,6 +291,7 @@ class SingphonyApp {
     this.updatePickLoopUI();
     this.renderSpotlight();
     this.renderParts();
+    this.renderKaraokeStrip();
     this.renderCueJumpBar();
     this.renderMeasureGrid();
     this.renderChordSourceHint();
@@ -319,6 +319,7 @@ class SingphonyApp {
       const rootName = pcToName(baseRoot + t, this.score.keyFifths < 0);
       const scaleText = this.score.keyMode === 'minor' ? `${rootName}小調` : `${rootName}大調`;
       this.el.guideKey.textContent = `(${scaleText})`;
+      this.renderKaraokeStrip();
       this.renderMeasureGrid();
       this.engine.emitProgress(this.engine.getCurrentBeat());
     }
@@ -449,6 +450,7 @@ class SingphonyApp {
     }
     this.renderSpotlight();
     this.renderParts();
+    this.renderKaraokeStrip();
     this.engine.emitProgress(this.engine.getCurrentBeat());
   }
 
@@ -655,6 +657,8 @@ class SingphonyApp {
       roleBtn.addEventListener('click', () => {
         part.role = part.role === 'vocal' ? 'piano' : 'vocal';
         this.renderParts();
+        this.renderKaraokeStrip();
+        this.engine.emitProgress(this.engine.getCurrentBeat());
       });
 
       const soloBtn = document.createElement('button');
@@ -664,6 +668,8 @@ class SingphonyApp {
       soloBtn.addEventListener('click', () => {
         part.solo = !part.solo;
         this.renderParts();
+        this.renderKaraokeStrip();
+        this.engine.emitProgress(this.engine.getCurrentBeat());
       });
 
       const muteBtn = document.createElement('button');
@@ -673,6 +679,8 @@ class SingphonyApp {
       muteBtn.addEventListener('click', () => {
         part.muted = !part.muted;
         this.renderParts();
+        this.renderKaraokeStrip();
+        this.engine.emitProgress(this.engine.getCurrentBeat());
       });
 
       btns.append(roleBtn, soloBtn, muteBtn);
@@ -714,7 +722,105 @@ class SingphonyApp {
     return { note: formatMidiNote(actualMidi), solfege: SOLFEGE_MOVABLE[deg] };
   }
 
-  renderProgress({ isCountIn, measure, beatInMeasure, activeChord, vocalNote, nextVocalNote, lyric }) {
+  renderKaraokeStrip() {
+    const strip = this.el.karaokeStrip;
+    if (!strip || !this.score) return;
+    const timeline = this.engine.getGuideTimeline();
+    strip.innerHTML = '';
+    this.karaokeEls = [];
+    this.lastKaraokeTarget = -1;
+
+    if (timeline.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'k-empty';
+      empty.textContent = '此聲部暫無音符可顯示';
+      strip.appendChild(empty);
+      return;
+    }
+
+    const t = this.engine.transpose;
+    const hasLyrics = timeline.some((n) => Boolean(n.lyric));
+    const frag = document.createDocumentFragment();
+    let prevMeasure = -1;
+
+    timeline.forEach((n, idx) => {
+      if (n.measureIndex !== prevMeasure) {
+        const bar = document.createElement('span');
+        bar.className = 'k-bar';
+        bar.textContent = `M${n.measureNumber}`;
+        frag.appendChild(bar);
+        prevMeasure = n.measureIndex;
+      }
+
+      const info = this.formatGuideNote(n, t);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'k-note';
+      btn.dataset.idx = String(idx);
+
+      const solEl = document.createElement('span');
+      solEl.className = 'k-sol';
+      solEl.textContent = info.solfege;
+
+      const pitchEl = document.createElement('span');
+      pitchEl.className = 'k-pitch';
+      pitchEl.textContent = info.note;
+
+      btn.append(solEl, pitchEl);
+      if (hasLyrics) {
+        const lyrEl = document.createElement('span');
+        lyrEl.className = 'k-lyric';
+        lyrEl.textContent = n.lyric || '·';
+        btn.appendChild(lyrEl);
+      }
+
+      btn.addEventListener('click', () => {
+        if (
+          this.engine.loopEnabled &&
+          (n.measureIndex < this.engine.loopStartMeasure || n.measureIndex > this.engine.loopEndMeasure)
+        ) {
+          this.setLoopEnabled(false);
+          this.showStatus(`已跳至 M${n.measureNumber}（超出原本 A-B 範圍，已關閉循環）`);
+        }
+        this.engine.seekToBeat(n.startBeat);
+      });
+
+      this.karaokeEls.push(btn);
+      frag.appendChild(btn);
+    });
+
+    strip.appendChild(frag);
+  }
+
+  syncKaraokeHighlight(guideIndex, upcomingGuideIndex) {
+    const strip = this.el.karaokeStrip;
+    if (!strip || this.karaokeEls.length === 0) return;
+
+    const isActive = guideIndex >= 0;
+    const targetIdx = isActive ? guideIndex : upcomingGuideIndex;
+    const stateKey = isActive ? targetIdx : targetIdx >= 0 ? -targetIdx - 10 : -1;
+    if (stateKey === this.lastKaraokeTarget) return;
+    this.lastKaraokeTarget = stateKey;
+
+    this.karaokeEls.forEach((el, idx) => {
+      el.classList.toggle('is-active', isActive && idx === targetIdx);
+      el.classList.toggle('is-upcoming', !isActive && idx === targetIdx);
+      el.classList.toggle('is-past', targetIdx >= 0 && idx < targetIdx);
+    });
+
+    if (targetIdx >= 0 && this.karaokeEls[targetIdx]) {
+      const targetEl = this.karaokeEls[targetIdx];
+      // Keep the active note near slot 2-3 from the left so upcoming notes scroll across the line
+      const leftAnchor = Math.min(118, Math.max(72, strip.clientWidth * 0.22));
+      const desiredLeft = Math.max(0, targetEl.offsetLeft - leftAnchor);
+      strip.scrollTo({
+        left: desiredLeft,
+        behavior: this.engine.isPlaying ? 'smooth' : 'auto',
+      });
+    }
+  }
+
+  renderProgress({ isCountIn, measure, beatInMeasure, activeChord, guideIndex = -1, upcomingGuideIndex = -1 }) {
     if (!measure) return;
 
     this.el.currentMeasureLabel.textContent = `M${measure.number}`;
@@ -739,27 +845,16 @@ class SingphonyApp {
 
     const preferFlat = this.score.keyFifths < 0;
     const t = this.engine.transpose;
-    if (isCountIn) {
-      this.el.guideNote.textContent = `預備 ${beatInMeasure}`;
-      this.el.guideSolfege.textContent = '';
-    } else {
-      const cur = this.formatGuideNote(vocalNote, t);
-      this.el.guideNote.textContent = cur.note;
-      this.el.guideSolfege.textContent = cur.solfege;
-    }
-
-    const nxt = this.formatGuideNote(nextVocalNote, t);
-    this.el.guideNextNote.textContent = nxt.note;
-    this.el.guideNextSolfege.textContent = nxt.solfege;
-
     this.el.guideChord.textContent = formatTransposedChord(activeChord || measure.chord, t, preferFlat);
 
-    if (lyric) {
-      this.el.guideLyric.textContent = lyric;
-      this.el.guideLyric.classList.remove('hidden');
+    if (isCountIn) {
+      this.el.guideCountIn.textContent = `預備 ${beatInMeasure}`;
+      this.el.guideCountIn.classList.remove('hidden');
     } else {
-      this.el.guideLyric.classList.add('hidden');
+      this.el.guideCountIn.classList.add('hidden');
     }
+
+    this.syncKaraokeHighlight(guideIndex, upcomingGuideIndex);
 
     if (measure.index !== this.lastActiveMeasureIdx) {
       const prevCell = this.el.measureGrid.querySelector('.measure-cell.playing');

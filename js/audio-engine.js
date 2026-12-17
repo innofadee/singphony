@@ -65,6 +65,8 @@ export class AudioEngine {
     this.anchorBeat = 0;
     this.loopStartMeasure = 0;
     this.loopEndMeasure = Math.max(0, (score?.measures.length || 1) - 1);
+    this._cachedTimelineKey = '';
+    this._cachedTimeline = [];
   }
 
   getLoopRangeBeats() {
@@ -540,7 +542,7 @@ export class AudioEngine {
           Math.min(this.activeCountInBeats, this.activeCountInBeats - Math.floor(remainingSec / secPerBeat))
         );
         const m = this.findMeasureAtBeat(this.anchorBeat);
-        const { nextNote } = this.findGuideNotes(this.anchorBeat, true);
+        const guide = this.findGuideNotes(this.anchorBeat, true);
         this.onProgress?.({
           isCountIn: true,
           beat: this.anchorBeat,
@@ -548,7 +550,9 @@ export class AudioEngine {
           beatInMeasure: countBeat,
           activeChord: m?.chord || null,
           vocalNote: null,
-          nextVocalNote: nextNote,
+          nextVocalNote: guide.nextNote,
+          guideIndex: guide.activeIndex,
+          upcomingGuideIndex: guide.upcomingIndex,
           lyric: '',
         });
       } else {
@@ -567,7 +571,7 @@ export class AudioEngine {
         : this.score.measures[0];
       const countBeat = Math.max(1, (m?.beats || 4) + Math.floor(beat) + 1);
       const startBeat = m?.startBeat || 0;
-      const { nextNote } = this.findGuideNotes(startBeat, true);
+      const guide = this.findGuideNotes(startBeat, true);
       this.onProgress?.({
         isCountIn: true,
         beat,
@@ -575,7 +579,9 @@ export class AudioEngine {
         beatInMeasure: countBeat,
         activeChord: m?.chord || null,
         vocalNote: null,
-        nextVocalNote: nextNote,
+        nextVocalNote: guide.nextNote,
+        guideIndex: guide.activeIndex,
+        upcomingGuideIndex: guide.upcomingIndex,
         lyric: '',
       });
       return;
@@ -596,7 +602,7 @@ export class AudioEngine {
       }
     }
 
-    const { activeNote, nextNote } = this.findGuideNotes(beat, false);
+    const guide = this.findGuideNotes(beat, false);
 
     this.onProgress?.({
       isCountIn: false,
@@ -604,14 +610,22 @@ export class AudioEngine {
       measure: m,
       beatInMeasure,
       activeChord,
-      vocalNote: activeNote,
-      nextVocalNote: nextNote,
-      lyric: activeNote?.lyric || '',
+      vocalNote: guide.activeNote,
+      nextVocalNote: guide.nextNote,
+      guideIndex: guide.activeIndex,
+      upcomingGuideIndex: guide.upcomingIndex,
+      lyric: guide.activeNote?.lyric || '',
     });
   }
 
-  findGuideNotes(beat, upcomingOnly = false) {
-    if (!this.score) return { activeNote: null, nextNote: null };
+  getGuideTimeline() {
+    if (!this.score) return [];
+    const key = this.score.parts
+      .map((p) => `${p.solo ? 1 : 0}:${p.muted ? 1 : 0}:${p.volume.toFixed(2)}`)
+      .join('|');
+    if (key === this._cachedTimelineKey && this._cachedTimeline) {
+      return this._cachedTimeline;
+    }
     const anySolo = this.score.parts.some((p) => p.solo);
     const candidates = this.score.parts
       .filter((part) => (anySolo ? part.solo : !part.muted && part.volume > 0.01))
@@ -620,7 +634,7 @@ export class AudioEngine {
         return (b.role === 'vocal' ? 1 : 0) - (a.role === 'vocal' ? 1 : 0);
       });
 
-    if (candidates.length === 0) return { activeNote: null, nextNote: null };
+    if (candidates.length === 0) return [];
 
     const explicitSingle =
       anySolo ||
@@ -633,36 +647,86 @@ export class AudioEngine {
       ? candidates.filter((p) => p.role === 'vocal')
       : candidates;
 
-    if (!upcomingOnly) {
-      for (const part of searchParts) {
-        for (let i = 0; i < part.notes.length; i++) {
-          const n = part.notes[i];
-          if (beat >= n.startBeat - 0.02 && beat < n.startBeat + n.durationBeats) {
-            let nextNote = null;
-            for (let j = i + 1; j < part.notes.length; j++) {
-              if (part.notes[j].startBeat > n.startBeat + 1e-4) {
-                nextNote = part.notes[j];
-                break;
-              }
-            }
-            return { activeNote: n, nextNote };
+    const dedupeBeatTopNotes = (notes) => {
+      const byBeat = new Map();
+      for (const n of notes) {
+        const key = Math.round(n.startBeat * 100);
+        const prev = byBeat.get(key);
+        if (!prev || n.midi > prev.midi) byBeat.set(key, n);
+      }
+      return Array.from(byBeat.values()).sort((a, b) => a.startBeat - b.startBeat);
+    };
+
+    const raw = [];
+    if (searchParts.length === 1) {
+      const notes = dedupeBeatTopNotes(searchParts[0].notes);
+      for (const n of notes) {
+        const m = this.findMeasureAtBeat(n.startBeat);
+        raw.push({
+          ...n,
+          measureIndex: m?.index ?? 0,
+          measureNumber: m?.number || String((m?.index ?? 0) + 1),
+        });
+      }
+    } else {
+      for (const m of this.score.measures) {
+        const mEnd = m.startBeat + m.durationBeats;
+        let chosenNotes = [];
+        for (const part of searchParts) {
+          const inMeasure = part.notes.filter(
+            (n) => n.startBeat >= m.startBeat - 1e-4 && n.startBeat < mEnd - 1e-4
+          );
+          if (inMeasure.length > 0) {
+            chosenNotes = dedupeBeatTopNotes(inMeasure);
+            break;
           }
+        }
+        for (const n of chosenNotes) {
+          raw.push({
+            ...n,
+            measureIndex: m.index,
+            measureNumber: m.number,
+          });
         }
       }
     }
 
-    let earliestNext = null;
-    for (const part of searchParts) {
-      for (let i = 0; i < part.notes.length; i++) {
-        const n = part.notes[i];
-        if (n.startBeat >= beat - 0.02) {
-          if (!earliestNext || n.startBeat < earliestNext.startBeat) {
-            earliestNext = n;
-          }
-          break;
+    const timeline = raw.map((item, idx) => ({ ...item, index: idx }));
+    this._cachedTimelineKey = key;
+    this._cachedTimeline = timeline;
+    return timeline;
+  }
+
+  findGuideNotes(beat, upcomingOnly = false) {
+    const timeline = this.getGuideTimeline();
+    if (timeline.length === 0) {
+      return { activeNote: null, nextNote: null, activeIndex: -1, upcomingIndex: -1 };
+    }
+
+    if (!upcomingOnly) {
+      for (let i = 0; i < timeline.length; i++) {
+        const n = timeline[i];
+        if (beat >= n.startBeat - 0.02 && beat < n.startBeat + n.durationBeats) {
+          return {
+            activeNote: n,
+            nextNote: timeline[i + 1] || null,
+            activeIndex: i,
+            upcomingIndex: i,
+          };
         }
       }
     }
-    return { activeNote: null, nextNote: earliestNext };
+
+    for (let i = 0; i < timeline.length; i++) {
+      if (timeline[i].startBeat >= beat - 0.02) {
+        return {
+          activeNote: null,
+          nextNote: timeline[i],
+          activeIndex: -1,
+          upcomingIndex: i,
+        };
+      }
+    }
+    return { activeNote: null, nextNote: null, activeIndex: -1, upcomingIndex: -1 };
   }
 }
