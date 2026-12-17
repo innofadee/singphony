@@ -6,6 +6,7 @@ save them into Singphony's static library/, and optionally push to GitHub.
 
 import argparse
 import re
+import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
