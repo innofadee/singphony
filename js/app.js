@@ -25,8 +25,9 @@ class SingphonyApp {
     this.keyInfo = null;
     this.pickLoopStep = 0; // 0 = off, 1 = picking A, 2 = picking B
     this.lastActiveMeasureIdx = -1;
-    this.karaokeEls = [];
-    this.lastKaraokeTarget = -1;
+    this.curRowSegments = [];
+    this.lastSingingGridKey = '';
+    this.lastSingingTarget = '';
     this.activeSongId = null;
     this.spotlightPartId = null;
     this.publicSongs = [];
@@ -45,7 +46,11 @@ class SingphonyApp {
       guideChord: document.getElementById('guideChord'),
       guideKey: document.getElementById('guideKey'),
       guideCountIn: document.getElementById('guideCountIn'),
-      karaokeStrip: document.getElementById('karaokeStrip'),
+      sgCurLabel: document.getElementById('sgCurLabel'),
+      sgNextLabel: document.getElementById('sgNextLabel'),
+      sgCurGrid: document.getElementById('sgCurGrid'),
+      sgNextGrid: document.getElementById('sgNextGrid'),
+      sgPlayhead: document.getElementById('sgPlayhead'),
       beatDots: document.getElementById('beatDots'),
       bpmInlineVal: document.getElementById('bpmInlineVal'),
       timeSigBadge: document.getElementById('timeSigBadge'),
@@ -347,6 +352,8 @@ class SingphonyApp {
     this.el.loopToggleBtn.setAttribute('aria-pressed', String(enabled));
     this.updateLoopRangeBadge();
     this.renderMeasureGrid();
+    this.lastSingingGridKey = '';
+    if (this.score) this.engine.emitProgress(this.engine.getCurrentBeat());
   }
 
   updateLoopRangeBadge() {
@@ -738,107 +745,176 @@ class SingphonyApp {
   }
 
   renderKaraokeStrip() {
-    const strip = this.el.karaokeStrip;
-    if (!strip || !this.score) return;
-    const timeline = this.engine.getGuideTimeline();
-    strip.innerHTML = '';
-    this.karaokeEls = [];
-    this.lastKaraokeTarget = -1;
+    this.lastSingingGridKey = '';
+    this.lastSingingTarget = '';
+  }
 
-    if (timeline.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'k-empty';
-      empty.textContent = '此聲部暫無音符可顯示';
-      strip.appendChild(empty);
-      return;
+  buildMeasureSegments(measure, timeline) {
+    const totalSteps = Math.max(4, Math.round((measure.durationBeats || 4) * 4));
+    const notesInBar = timeline.filter((n) => n.measureIndex === measure.index);
+    const segments = [];
+    let cursor = 0;
+
+    for (const n of notesInBar) {
+      const startStep = Math.max(
+        cursor,
+        Math.min(totalSteps - 1, Math.round((n.startBeat - measure.startBeat) * 4))
+      );
+      if (startStep > cursor) {
+        segments.push({
+          isRest: true,
+          startStep: cursor,
+          endStep: startStep,
+          stepSpan: startStep - cursor,
+          startBeat: measure.startBeat + cursor * 0.25,
+          note: null,
+        });
+      }
+      const rawEnd = Math.round((n.startBeat + n.durationBeats - measure.startBeat) * 4);
+      const endStep = Math.min(totalSteps, Math.max(startStep + 1, rawEnd));
+      segments.push({
+        isRest: false,
+        startStep,
+        endStep,
+        stepSpan: endStep - startStep,
+        startBeat: n.startBeat,
+        note: n,
+      });
+      cursor = endStep;
     }
 
+    if (cursor < totalSteps) {
+      segments.push({
+        isRest: true,
+        startStep: cursor,
+        endStep: totalSteps,
+        stepSpan: totalSteps - cursor,
+        startBeat: measure.startBeat + cursor * 0.25,
+        note: null,
+      });
+    }
+    return { totalSteps, segments };
+  }
+
+  renderMeasureRow(gridEl, measure, timeline, hasAnyLyrics) {
+    if (!gridEl) return [];
+    gridEl.innerHTML = '';
+    if (!measure) {
+      const empty = document.createElement('div');
+      empty.className = 'k-empty';
+      empty.textContent = '曲終';
+      gridEl.appendChild(empty);
+      return [];
+    }
+
+    const { totalSteps, segments } = this.buildMeasureSegments(measure, timeline);
+    const beatsCount = Math.max(1, measure.beats || 4);
+    gridEl.style.setProperty('--bar-steps', String(totalSteps));
+    gridEl.parentElement?.style.setProperty('--bar-beats', String(beatsCount));
+
     const t = this.engine.transpose;
-    const hasLyrics = timeline.some((n) => Boolean(n.lyric));
     const frag = document.createDocumentFragment();
-    let prevMeasure = -1;
+    const cellEntries = [];
 
-    timeline.forEach((n, idx) => {
-      if (n.measureIndex !== prevMeasure) {
-        const bar = document.createElement('span');
-        bar.className = 'k-bar';
-        bar.textContent = `M${n.measureNumber}`;
-        frag.appendChild(bar);
-        prevMeasure = n.measureIndex;
-      }
-
-      const info = this.formatGuideNote(n, t);
+    segments.forEach((seg) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'k-note';
-      btn.dataset.idx = String(idx);
+      btn.className = `k-note${seg.isRest ? ' is-rest' : ''}${seg.stepSpan <= 1 ? ' is-narrow' : ''}`;
+      btn.style.setProperty('--note-steps', String(seg.stepSpan));
 
       const solEl = document.createElement('span');
       solEl.className = 'k-sol';
-      solEl.textContent = info.solfege;
-
       const pitchEl = document.createElement('span');
       pitchEl.className = 'k-pitch';
-      pitchEl.textContent = info.note;
+
+      if (seg.isRest) {
+        solEl.textContent = seg.stepSpan === totalSteps ? '休止' : '—';
+        pitchEl.textContent = `${Number((seg.stepSpan * 0.25).toFixed(2))}拍`;
+      } else {
+        const info = this.formatGuideNote(seg.note, t);
+        solEl.textContent = info.solfege;
+        pitchEl.textContent = info.note;
+      }
 
       btn.append(solEl, pitchEl);
-      if (hasLyrics) {
+      if (hasAnyLyrics) {
         const lyrEl = document.createElement('span');
         lyrEl.className = 'k-lyric';
-        lyrEl.textContent = n.lyric || '·';
+        lyrEl.textContent = seg.isRest ? '' : seg.note.lyric || '·';
         btn.appendChild(lyrEl);
       }
 
       btn.addEventListener('click', () => {
         if (
           this.engine.loopEnabled &&
-          (n.measureIndex < this.engine.loopStartMeasure || n.measureIndex > this.engine.loopEndMeasure)
+          (measure.index < this.engine.loopStartMeasure || measure.index > this.engine.loopEndMeasure)
         ) {
           this.setLoopEnabled(false);
-          this.showStatus(`已跳至 M${n.measureNumber}（超出原本 A-B 範圍，已關閉循環）`);
+          this.showStatus(`已跳至 M${measure.number}（超出原本 A-B 範圍，已關閉循環）`);
         }
-        this.engine.seekToBeat(n.startBeat);
+        this.engine.seekToBeat(seg.startBeat);
       });
 
-      this.karaokeEls.push(btn);
+      cellEntries.push({ el: btn, seg });
       frag.appendChild(btn);
     });
 
-    strip.appendChild(frag);
+    gridEl.appendChild(frag);
+    return cellEntries;
   }
 
-  syncKaraokeHighlight(guideIndex, upcomingGuideIndex) {
-    const strip = this.el.karaokeStrip;
-    if (!strip || this.karaokeEls.length === 0) return;
+  getNextBarInfo(curIdx) {
+    if (!this.score) return { measure: null, label: '—' };
+    if (this.engine.loopEnabled && curIdx >= this.engine.loopEndMeasure) {
+      const m = this.score.measures[this.engine.loopStartMeasure] || null;
+      return { measure: m, label: m ? `↻M${m.number}` : '—' };
+    }
+    const nextM = this.score.measures[curIdx + 1] || null;
+    return { measure: nextM, label: nextM ? `M${nextM.number}` : '終' };
+  }
+
+  syncKaraokeHighlight({ isCountIn, beat, measure, guideIndex, upcomingGuideIndex }) {
+    if (!this.score || !measure) return;
+    const timeline = this.engine.getGuideTimeline();
+    const hasAnyLyrics = timeline.some((n) => Boolean(n.lyric));
+    const nextInfo = this.getNextBarInfo(measure.index);
+    const gridKey = `${measure.index}:${nextInfo.measure?.index ?? -1}:${nextInfo.label}:${this.engine.transpose}:${timeline.length}`;
+
+    if (gridKey !== this.lastSingingGridKey) {
+      this.lastSingingGridKey = gridKey;
+      this.lastSingingTarget = '';
+      this.el.sgCurLabel.textContent = `M${measure.number}`;
+      this.el.sgNextLabel.textContent = nextInfo.label;
+      this.curRowSegments = this.renderMeasureRow(this.el.sgCurGrid, measure, timeline, hasAnyLyrics);
+      this.renderMeasureRow(this.el.sgNextGrid, nextInfo.measure, timeline, hasAnyLyrics);
+    }
+
+    // Update playhead line across the current 16-step singing bar
+    if (this.engine.isPlaying && !isCountIn && measure.durationBeats > 0) {
+      const pct = Math.max(0, Math.min(100, ((beat - measure.startBeat) / measure.durationBeats) * 100));
+      this.el.sgPlayhead.style.left = `${pct}%`;
+      this.el.sgPlayhead.classList.remove('hidden');
+    } else {
+      this.el.sgPlayhead.classList.add('hidden');
+    }
 
     const isActive = guideIndex >= 0;
-    const targetIdx = isActive ? guideIndex : upcomingGuideIndex;
-    const stateKey = isActive ? targetIdx : targetIdx >= 0 ? -targetIdx - 10 : -1;
-    if (stateKey === this.lastKaraokeTarget) return;
-    this.lastKaraokeTarget = stateKey;
+    const curStep = (beat - measure.startBeat) * 4;
+    const targetKey = `${isActive ? guideIndex : -1}:${upcomingGuideIndex}:${Math.floor(curStep)}`;
+    if (targetKey === this.lastSingingTarget) return;
+    this.lastSingingTarget = targetKey;
 
-    this.karaokeEls.forEach((el, idx) => {
-      el.classList.toggle('is-active', isActive && idx === targetIdx);
-      el.classList.toggle('is-upcoming', !isActive && idx === targetIdx);
-      el.classList.toggle('is-past', targetIdx >= 0 && idx < targetIdx);
+    this.curRowSegments.forEach(({ el, seg }) => {
+      const activeHit = !seg.isRest && isActive && seg.note.index === guideIndex;
+      const upcomingHit = !seg.isRest && !isActive && seg.note.index === upcomingGuideIndex;
+      const pastHit = !activeHit && !upcomingHit && (isActive ? seg.endStep <= curStep + 0.05 : false);
+      el.classList.toggle('is-active', activeHit);
+      el.classList.toggle('is-upcoming', upcomingHit);
+      el.classList.toggle('is-past', pastHit);
     });
-
-    if (targetIdx >= 0 && this.karaokeEls[targetIdx]) {
-      const targetEl = this.karaokeEls[targetIdx];
-      // Compute position relative to strip viewport (independent of offsetParent / window margins)
-      const stripRect = strip.getBoundingClientRect();
-      const targetRect = targetEl.getBoundingClientRect();
-      const relLeft = targetRect.left - stripRect.left + strip.scrollLeft;
-      const leftAnchor = Math.min(120, Math.max(56, strip.clientWidth * 0.22));
-      const desiredLeft = Math.max(0, relLeft - leftAnchor);
-      strip.scrollTo({
-        left: desiredLeft,
-        behavior: this.engine.isPlaying ? 'smooth' : 'auto',
-      });
-    }
   }
 
-  renderProgress({ isCountIn, measure, beatInMeasure, activeChord, guideIndex = -1, upcomingGuideIndex = -1 }) {
+  renderProgress({ isCountIn, beat = 0, measure, beatInMeasure, activeChord, guideIndex = -1, upcomingGuideIndex = -1 }) {
     if (!measure) return;
 
     this.el.currentMeasureLabel.textContent = `M${measure.number}`;
@@ -872,7 +948,7 @@ class SingphonyApp {
       this.el.guideCountIn.classList.add('hidden');
     }
 
-    this.syncKaraokeHighlight(guideIndex, upcomingGuideIndex);
+    this.syncKaraokeHighlight({ isCountIn, beat, measure, guideIndex, upcomingGuideIndex });
 
     if (measure.index !== this.lastActiveMeasureIdx) {
       const prevCell = this.el.measureGrid.querySelector('.measure-cell.playing');

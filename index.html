@@ -71,7 +71,21 @@
       </div>
 
       <div id="karaokeWrap" class="karaoke-wrap">
-        <div id="karaokeStrip" class="karaoke-strip" aria-label="唱K捲動唱名與歌詞"></div>
+        <div id="singingGrid" class="singing-grid" aria-label="雙列 16 步唱名與歌詞網格">
+          <div class="sg-row-wrap is-current">
+            <div class="sg-row-label" id="sgCurLabel">M1</div>
+            <div class="sg-track">
+              <div class="sg-playhead hidden" id="sgPlayhead"></div>
+              <div class="sg-grid" id="sgCurGrid"></div>
+            </div>
+          </div>
+          <div class="sg-row-wrap is-next">
+            <div class="sg-row-label" id="sgNextLabel">M2</div>
+            <div class="sg-track">
+              <div class="sg-grid" id="sgNextGrid"></div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- Transport Controls -->
