@@ -235,7 +235,7 @@ def main() -> int:
                 validate_chord=lambda c: bool(CHORD_RE.match(c)),
             )
             if fell_back:
-                xml_text = apply_terminal_clarifications(xml_text, clarifications)
+                print('已略過和弦確認，直接繼續。')
             else:
                 xml_text, applied_count = apply_chord_decisions(xml_text, clarifications, decisions)
                 print(f'已完成視覺確認，共套用 {applied_count} 處和弦。')
@@ -277,8 +277,8 @@ def main() -> int:
 
     do_push = args.push
     if not do_push and not args.no_prompt:
-        ans = input('是否立即 commit 並 push 到 GitHub 公開曲庫？[y/N]：').strip().lower()
-        do_push = ans in ('y', 'yes')
+        ans = input('是否立即 commit 並 push 到 GitHub 公開曲庫？[Y/n]：').strip().lower()
+        do_push = ans in ('', 'y', 'yes')
 
     if do_push:
         print('正在推送至 GitHub...')

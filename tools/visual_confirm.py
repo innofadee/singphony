@@ -474,7 +474,7 @@ def run_visual_confirmation(
     print(f'  {url}')
     if not opened:
         print('（未能自動開啟瀏覽器，請手動打開上方本機網址）')
-    print('請在瀏覽器看圖選擇和弦並送出；或按 Enter 改用終端機文字確認...')
+    print('請在瀏覽器看圖選擇和弦並送出；或按 Enter 直接略過並繼續...')
 
     fell_back = False
     try:
