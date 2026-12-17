@@ -5,9 +5,7 @@ save them into Singphony's static library/, and optionally push to GitHub.
 """
 
 import argparse
-import json
 import re
-import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -19,25 +17,66 @@ LIBRARY_DIR = ROOT_DIR / 'library'
 INDEX_PATH = LIBRARY_DIR / 'index.json'
 
 sys.path.insert(0, str(ROOT_DIR / 'tools'))
-from musicxml_utils import CHORD_RE, build_harmony_element  # noqa: E402
+from musicxml_utils import (  # noqa: E402
+    CHORD_RE,
+    build_harmony_element,
+    git_publish_library,
+    load_library_songs,
+    save_library_songs,
+)
 from omr_to_musicxml import run_omr_pipeline  # noqa: E402
 from visual_confirm import run_visual_confirmation  # noqa: E402
 
 
-def load_library() -> list[dict]:
+def save_or_replace_song(
+    title: str,
+    final_xml: str,
+    bpm: int,
+    parts_count: int,
+    measures_count: int,
+    replace_existing: bool = False,
+) -> tuple[str, bool]:
+    songs = load_library_songs(INDEX_PATH)
     LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
-    if not INDEX_PATH.exists():
-        INDEX_PATH.write_text('{\n  "songs": []\n}\n', encoding='utf-8')
-        return []
-    data = json.loads(INDEX_PATH.read_text(encoding='utf-8'))
-    return data.get('songs', []) if isinstance(data, dict) else []
-
-
-def save_library(songs: list[dict]) -> None:
-    INDEX_PATH.write_text(
-        json.dumps({'songs': songs}, ensure_ascii=False, indent=2) + '\n',
-        encoding='utf-8',
+    matched = next(
+        (s for s in songs if isinstance(s, dict) and (s.get('title') or '').strip() == title),
+        None,
     )
+
+    if replace_existing and matched is not None:
+        song_id = matched['id']
+        rel_file = matched.get('file') or f'library/{song_id}.musicxml'
+        target_path = (ROOT_DIR / rel_file).resolve()
+        target_path.write_text(final_xml, encoding='utf-8')
+        matched.update({
+            'title': title,
+            'subtitle': f'{parts_count} 聲部 · {measures_count} 小節',
+            'defaultBpm': bpm,
+            'partsCount': parts_count,
+            'measuresCount': measures_count,
+            'file': rel_file,
+            'updatedAt': datetime.now(timezone.utc).isoformat(),
+        })
+        save_library_songs(INDEX_PATH, songs)
+        return rel_file, True
+
+    existing_ids = {s['id'] for s in songs if isinstance(s, dict) and 'id' in s}
+    song_id = make_song_id(title, existing_ids)
+    rel_file = f'library/{song_id}.musicxml'
+    (ROOT_DIR / rel_file).write_text(final_xml, encoding='utf-8')
+    entry = {
+        'id': song_id,
+        'title': title,
+        'subtitle': f'{parts_count} 聲部 · {measures_count} 小節',
+        'defaultBpm': bpm,
+        'partsCount': parts_count,
+        'measuresCount': measures_count,
+        'file': rel_file,
+        'updatedAt': datetime.now(timezone.utc).isoformat(),
+    }
+    songs.insert(0, entry)
+    save_library_songs(INDEX_PATH, songs)
+    return rel_file, False
 
 
 def make_song_id(title: str, existing: set[str]) -> str:
@@ -143,6 +182,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description='Process sheet music and add to Singphony library')
     ap.add_argument('files', nargs='+', help='PDF, image(s), or .musicxml/.xml file')
     ap.add_argument('--title', help='Override song title')
+    ap.add_argument('--replace', action='store_true', help='Replace existing song with the same title')
     ap.add_argument('--push', action='store_true', help='Automatically git commit and push library/')
     ap.add_argument('--no-prompt', action='store_true', help='Skip interactive prompts')
     ap.add_argument('--terminal-confirm', action='store_true', help='Use terminal text prompt instead of browser visual UI')
@@ -216,25 +256,23 @@ def main() -> int:
     wt.text = title
     final_xml = ET.tostring(root, encoding='unicode', xml_declaration=True)
 
-    songs = load_library()
-    existing_ids = {s['id'] for s in songs if isinstance(s, dict) and 'id' in s}
-    song_id = make_song_id(title, existing_ids)
-    filename = f'{song_id}.musicxml'
-    (LIBRARY_DIR / filename).write_text(final_xml, encoding='utf-8')
+    songs_existing = load_library_songs(INDEX_PATH)
+    has_dup = any(isinstance(s, dict) and (s.get('title') or '').strip() == title for s in songs_existing)
+    do_replace = args.replace
+    if has_dup and not do_replace and not args.no_prompt:
+        ans = input(f'曲庫已有同名歌曲「{title}」，是否直接覆蓋取代舊檔？[Y/n]：').strip().lower()
+        do_replace = ans in ('', 'y', 'yes')
 
-    entry = {
-        'id': song_id,
-        'title': title,
-        'subtitle': f'{parts_count} 聲部 · {measures_count} 小節',
-        'defaultBpm': bpm,
-        'partsCount': parts_count,
-        'measuresCount': measures_count,
-        'file': f'library/{filename}',
-        'updatedAt': datetime.now(timezone.utc).isoformat(),
-    }
-    songs.insert(0, entry)
-    save_library(songs)
-    print(f'\n已儲存至曲庫：library/{filename}（{parts_count} 聲部 · {measures_count} 小節）')
+    rel_file, replaced = save_or_replace_song(
+        title=title,
+        final_xml=final_xml,
+        bpm=bpm,
+        parts_count=parts_count,
+        measures_count=measures_count,
+        replace_existing=do_replace,
+    )
+    action_label = '已覆蓋更新曲庫' if replaced else '已儲存至曲庫'
+    print(f'\n{action_label}：{rel_file}（{parts_count} 聲部 · {measures_count} 小節）')
 
     do_push = args.push
     if not do_push and not args.no_prompt:
@@ -243,10 +281,8 @@ def main() -> int:
 
     if do_push:
         print('正在推送至 GitHub...')
-        subprocess.run(['git', '-C', str(ROOT_DIR), 'add', 'library/'], check=True)
-        subprocess.run(['git', '-C', str(ROOT_DIR), 'commit', '-m', f'library: add {title}'], check=True)
-        subprocess.run(['git', '-C', str(ROOT_DIR), 'pull', '--rebase', 'origin', 'main'], check=False)
-        subprocess.run(['git', '-C', str(ROOT_DIR), 'push', 'origin', 'main'], check=True)
+        verb = 'replace' if replaced else 'add'
+        git_publish_library(ROOT_DIR, f'library: {verb} {title}')
         print('已完成推送！約 30–60 秒後即可在 GitHub Pages 播放。')
 
     return 0

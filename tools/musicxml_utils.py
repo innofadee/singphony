@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 CHORD_RE = re.compile(
     r'^([A-G])([#b]?)(maj7|maj|min|m7b5|m7|m|dim7|dim|aug|sus4|sus2|add9|7|6|9|5)?(?:/([A-G])([#b]?))?$'
@@ -87,3 +90,63 @@ def format_harmony_element(harm_el: ET.Element) -> str:
         b_alt_str = '#' if b_alt > 0 else 'b' if b_alt < 0 else ''
         bass_str = f'/{bass_step}{b_alt_str}'
     return f'{step}{alt_str}{qual}{bass_str}'
+
+
+def load_library_songs(index_path: Path) -> list[dict]:
+    index_path.parent.mkdir(parents=True, exist_ok=True)
+    if not index_path.exists():
+        index_path.write_text('{\n  "songs": []\n}\n', encoding='utf-8')
+        return []
+    data = json.loads(index_path.read_text(encoding='utf-8'))
+    return data.get('songs', []) if isinstance(data, dict) else []
+
+
+def save_library_songs(index_path: Path, songs: list[dict]) -> None:
+    index_path.parent.mkdir(parents=True, exist_ok=True)
+    index_path.write_text(
+        json.dumps({'songs': songs}, ensure_ascii=False, indent=2) + '\n',
+        encoding='utf-8',
+    )
+
+
+def delete_song_entry(root_dir: Path, index_path: Path, file_ref: str) -> tuple[list[dict], str]:
+    songs = load_library_songs(index_path)
+    removed_title = ''
+    kept: list[dict] = []
+    lib_resolved = (root_dir / 'library').resolve()
+    for s in songs:
+        if isinstance(s, dict) and s.get('file') == file_ref and not removed_title:
+            removed_title = s.get('title') or file_ref
+            target = (root_dir / file_ref).resolve()
+            if target.parent == lib_resolved and target.exists():
+                target.unlink()
+            continue
+        kept.append(s)
+    if not removed_title:
+        raise ValueError(f'在曲庫索引找不到歌曲：{file_ref}')
+    save_library_songs(index_path, kept)
+    return kept, removed_title
+
+
+def move_song_entry(index_path: Path, file_ref: str, direction: str) -> list[dict]:
+    songs = load_library_songs(index_path)
+    idx = next((i for i, s in enumerate(songs) if isinstance(s, dict) and s.get('file') == file_ref), -1)
+    if idx < 0:
+        raise ValueError(f'找不到歌曲：{file_ref}')
+    if direction == 'up' and idx > 0:
+        songs[idx - 1], songs[idx] = songs[idx], songs[idx - 1]
+    elif direction == 'down' and idx + 1 < len(songs):
+        songs[idx + 1], songs[idx] = songs[idx], songs[idx + 1]
+    save_library_songs(index_path, songs)
+    return songs
+
+
+def git_publish_library(root_dir: Path, commit_message: str) -> bool:
+    subprocess.run(['git', '-C', str(root_dir), 'add', '-A', 'library/'], check=True)
+    diff_check = subprocess.run(['git', '-C', str(root_dir), 'diff', '--cached', '--quiet'])
+    if diff_check.returncode == 0:
+        return False
+    subprocess.run(['git', '-C', str(root_dir), 'commit', '-m', commit_message], check=True)
+    subprocess.run(['git', '-C', str(root_dir), 'pull', '--rebase', 'origin', 'main'], check=False)
+    subprocess.run(['git', '-C', str(root_dir), 'push', 'origin', 'main'], check=True)
+    return True

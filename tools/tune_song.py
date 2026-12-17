@@ -28,7 +28,14 @@ LIBRARY_DIR = ROOT_DIR / 'library'
 INDEX_PATH = LIBRARY_DIR / 'index.json'
 
 sys.path.insert(0, str(ROOT_DIR / 'tools'))
-from musicxml_utils import CHORD_RE, build_harmony_element, format_harmony_element  # noqa: E402
+from musicxml_utils import (  # noqa: E402
+    CHORD_RE,
+    build_harmony_element,
+    delete_song_entry,
+    format_harmony_element,
+    git_publish_library,
+    move_song_entry,
+)
 
 PITCH_RE = re.compile(r'^([A-G])([#b]?)(\d)$')
 
@@ -223,7 +230,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         <h1>Singphony 樂譜微調與填詞工具</h1>
         <div class="sub">修改歌名、BPM、聲部名稱、批量填詞或微調單小節音高與和弦</div>
       </div>
-      <select id="songSelect"></select>
+      <div class="row">
+        <select id="songSelect"></select>
+        <button id="moveUpBtn" class="btn" type="button" title="上移排序">↑</button>
+        <button id="moveDownBtn" class="btn" type="button" title="下移排序">↓</button>
+        <button id="deleteSongBtn" class="btn btn-ghost" type="button" style="color:#f87171;">🗑 刪除此曲</button>
+      </div>
     </div>
 
     <div class="card">
@@ -311,18 +323,64 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       statusMsg.className = isErr ? 'status err' : 'status';
     }
 
-    function initSongPicker() {
+    function initSongPicker(selectedFile = BOOT.initialFile) {
       songSelect.innerHTML = '';
       BOOT.songs.forEach((s) => {
         const opt = document.createElement('option');
         opt.value = s.file;
         opt.textContent = `${s.title} (${s.file})`;
-        if (s.file === BOOT.initialFile) opt.selected = true;
+        if (s.file === selectedFile) opt.selected = true;
         songSelect.appendChild(opt);
       });
-      if (BOOT.songs.length <= 1) songSelect.style.display = 'none';
-      songSelect.addEventListener('change', () => loadSong(songSelect.value));
     }
+    songSelect.addEventListener('change', () => loadSong(songSelect.value));
+
+    async function reorderSong(direction) {
+      if (!currentSong) return;
+      const res = await fetch('/api/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file: currentSong.file, direction }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus(data.error || '排序失敗', true);
+        return;
+      }
+      BOOT.songs = data.songs;
+      initSongPicker(currentSong.file);
+      setStatus('已更新曲庫排序（可按「儲存並推上 GitHub」同步）');
+    }
+
+    async function deleteCurrentSong() {
+      if (!currentSong) return;
+      if (!window.confirm(`確定要從曲庫刪除「${currentSong.title}」並移除檔案嗎？`)) return;
+      const res = await fetch('/api/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file: currentSong.file }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus(data.error || '刪除失敗', true);
+        return;
+      }
+      BOOT.songs = data.songs;
+      const nextFile = BOOT.songs[0]?.file || '';
+      initSongPicker(nextFile);
+      if (nextFile) {
+        await loadSong(nextFile);
+        setStatus(`已刪除「${data.removedTitle}」（可按「儲存並推上 GitHub」同步）`);
+      } else {
+        currentSong = null;
+        measuresList.innerHTML = '';
+        setStatus(`已刪除「${data.removedTitle}」，曲庫目前已空（可按「同步」或關閉）`);
+      }
+    }
+
+    document.getElementById('moveUpBtn').addEventListener('click', () => reorderSong('up'));
+    document.getElementById('moveDownBtn').addEventListener('click', () => reorderSong('down'));
+    document.getElementById('deleteSongBtn').addEventListener('click', deleteCurrentSong);
 
     async function loadSong(file) {
       setStatus('讀取中...');
@@ -535,8 +593,18 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     });
 
     async function saveSong(pushToGit) {
-      if (!currentSong) return;
+      if (!currentSong && !pushToGit) return;
       setStatus(pushToGit ? '正在儲存並推送至 GitHub...' : '儲存中...');
+      if (!currentSong && pushToGit) {
+        const res = await fetch('/api/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ onlyPush: true, pushToGit: true }),
+        });
+        const data = await res.json();
+        setStatus(data.message || data.error || '完成', !res.ok);
+        return;
+      }
       const noteUpdates = [];
       currentSong.parts.forEach((p) => {
         p.measures.forEach((m) => {
@@ -908,6 +976,36 @@ def run_tuner(explicit_file: Path | None) -> int:
                 done_event.set()
                 return
 
+            if self.path == '/api/reorder':
+                try:
+                    length = int(self.headers.get('Content-Length', '0'))
+                    payload = json.loads(self.rfile.read(length).decode('utf-8'))
+                    updated = move_song_entry(
+                        INDEX_PATH,
+                        str(payload.get('file') or ''),
+                        str(payload.get('direction') or ''),
+                    )
+                    songs_list = [{'title': s.get('title', s['file']), 'file': s['file']} for s in updated if isinstance(s, dict) and s.get('file')]
+                    self._send_json(200, {'ok': True, 'songs': songs_list})
+                except Exception as exc:
+                    self._send_json(400, {'error': str(exc)})
+                return
+
+            if self.path == '/api/delete':
+                try:
+                    length = int(self.headers.get('Content-Length', '0'))
+                    payload = json.loads(self.rfile.read(length).decode('utf-8'))
+                    updated, removed_title = delete_song_entry(
+                        ROOT_DIR,
+                        INDEX_PATH,
+                        str(payload.get('file') or ''),
+                    )
+                    songs_list = [{'title': s.get('title', s['file']), 'file': s['file']} for s in updated if isinstance(s, dict) and s.get('file')]
+                    self._send_json(200, {'ok': True, 'songs': songs_list, 'removedTitle': removed_title})
+                except Exception as exc:
+                    self._send_json(400, {'error': str(exc)})
+                return
+
             if self.path != '/api/save':
                 self.send_error(404)
                 return
@@ -915,16 +1013,17 @@ def run_tuner(explicit_file: Path | None) -> int:
             try:
                 length = int(self.headers.get('Content-Length', '0'))
                 payload = json.loads(self.rfile.read(length).decode('utf-8'))
+                if payload.get('onlyPush'):
+                    pushed = git_publish_library(ROOT_DIR, 'library: sync deletions/reorder')
+                    msg = '已推送曲庫變更至 GitHub！' if pushed else '曲庫沒有新的變更需要推送。'
+                    self._send_json(200, {'ok': True, 'message': msg})
+                    return
+
                 path = resolve_song_path(str(payload.get('file') or ''), explicit_file)
                 saved_title, _ = apply_song_edits(path, payload)
 
                 if payload.get('pushToGit'):
-                    subprocess.run(['git', '-C', str(ROOT_DIR), 'add', 'library/'], check=True)
-                    diff_check = subprocess.run(['git', '-C', str(ROOT_DIR), 'diff', '--cached', '--quiet'])
-                    if diff_check.returncode != 0:
-                        subprocess.run(['git', '-C', str(ROOT_DIR), 'commit', '-m', f'tune: {saved_title}'], check=True)
-                        subprocess.run(['git', '-C', str(ROOT_DIR), 'pull', '--rebase', 'origin', 'main'], check=False)
-                        subprocess.run(['git', '-C', str(ROOT_DIR), 'push', 'origin', 'main'], check=True)
+                    git_publish_library(ROOT_DIR, f'tune: {saved_title}')
                     msg = f'已儲存「{saved_title}」並推送至 GitHub！'
                 else:
                     msg = f'已儲存「{saved_title}」至本機曲庫。'
