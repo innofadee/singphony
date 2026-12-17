@@ -677,6 +677,8 @@ class SingphonyApp {
       this.dragState = null;
     };
 
+    grid.addEventListener('dragstart', (e) => e.preventDefault());
+
     grid.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       const cell = e.target.closest('.measure-cell');
@@ -707,7 +709,7 @@ class SingphonyApp {
       }
     });
 
-    grid.addEventListener('pointermove', (e) => {
+    window.addEventListener('pointermove', (e) => {
       const state = this.dragState;
       if (!state || state.pointerId !== e.pointerId) return;
       const dist = Math.hypot(e.clientX - state.startX, e.clientY - state.startY);
@@ -762,8 +764,8 @@ class SingphonyApp {
       this.dragState = null;
     };
 
-    grid.addEventListener('pointerup', finishDrag);
-    grid.addEventListener('pointercancel', cancelDrag);
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', cancelDrag);
   }
 
   handleMeasureClick(idx) {

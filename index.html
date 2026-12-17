@@ -14,27 +14,32 @@
   <meta name="mobile-web-app-capable" content="yes" />
 
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-  <link rel="apple-touch-icon" href="./icons/icon.svg" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg?v=23" />
+  <link rel="apple-touch-icon" href="./icons/icon.svg?v=23" />
+  <link rel="stylesheet" href="./styles.css?v=23" />
 </head>
 <body>
   <div class="app">
+    <!-- Slim Top Title Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-icon" src="./icons/icon.svg?v=23" alt="" width="18" height="18" />
+        <span class="brand-title">SINGPHONY <span class="badge">v0.4.5</span></span>
+      </div>
+      <span id="scoreSubtitle" class="score-subtitle">Singphony 練唱播放器</span>
+    </header>
+
     <!-- Status Banner -->
     <div id="statusBanner" class="status-banner hidden" role="status"></div>
 
-    <!-- 1. Hero: Clickable Song/Part Title (left) | Scale+Chord (center) | Beat Dots + Bar (right) -->
+    <!-- 1. Hero: Clean Clickable Song Title (left) | Scale+Chord (center) | Beat Dots + Bar (right) -->
     <section class="card hero-card">
       <div class="score-meta-row">
-        <div class="score-heading">
-          <button id="songPickerBtn" class="song-picker-btn" type="button" title="點擊切換歌曲或聲部">
-            <img class="brand-icon" src="./icons/icon.svg" alt="" width="20" height="20" />
-            <h1 id="scoreTitle" class="score-title">載入中…</h1>
-            <span id="activePartPill" class="part-pill-mini hidden">全體</span>
-            <span class="picker-caret" aria-hidden="true">▾</span>
-          </button>
-          <div id="scoreSubtitle" class="score-subtitle">Singphony 練唱播放器</div>
-        </div>
+        <button id="songPickerBtn" class="song-picker-btn" type="button" title="點擊切換歌曲或聲部">
+          <span id="scoreTitle" class="score-title">載入中…</span>
+          <span id="activePartPill" class="part-pill-mini hidden">全體</span>
+          <span class="picker-caret" aria-hidden="true">▾</span>
+        </button>
         <div class="center-guides" aria-label="調性與當前和弦">
           <span class="guide-pill guide-pill-scale" id="guideKey">(C大調)</span>
           <span class="guide-pill guide-pill-chord accent-violet" title="當前和弦">
@@ -224,7 +229,7 @@
     </details>
 
     <footer class="footer">
-      Singphony · Vocal &amp; Score Practice PWA
+      Singphony v0.4.5 · by innofadee
     </footer>
   </div>
 
@@ -251,6 +256,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/app.js?v=23"></script>
 </body>
 </html>

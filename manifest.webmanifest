@@ -11,7 +11,7 @@
   "lang": "zh-Hant",
   "icons": [
     {
-      "src": "./icons/icon.svg",
+      "src": "./icons/icon.svg?v=23",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
