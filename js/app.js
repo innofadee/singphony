@@ -316,6 +316,7 @@ class SingphonyApp {
     this.pickLoopStep = 0;
     this.lastActiveMeasureIdx = -1;
     this.spotlightPartId = null;
+    if (this.el.cueJumpWrap) this.el.cueJumpWrap.open = false;
 
     this.el.scoreTitle.textContent = score.title;
     this.el.scoreSubtitle.textContent = score.subtitle;
@@ -640,7 +641,8 @@ class SingphonyApp {
   scrollCellInsideGrid(cellEl) {
     const grid = this.el.measureGrid;
     if (!grid || !cellEl) return;
-    const cellTop = cellEl.offsetTop - grid.offsetTop;
+    // .measure-grid has position: relative, so cellEl.offsetTop is already relative to grid
+    const cellTop = cellEl.offsetTop;
     const cellBottom = cellTop + cellEl.offsetHeight;
     if (cellTop < grid.scrollTop || cellBottom > grid.scrollTop + grid.clientHeight) {
       grid.scrollTo({ top: Math.max(0, cellTop - 8), behavior: 'smooth' });
@@ -728,6 +730,10 @@ class SingphonyApp {
 
       if (state.dragging) {
         e.preventDefault();
+        const gridRect = grid.getBoundingClientRect();
+        if (e.clientY < gridRect.top + 26) grid.scrollTop -= 14;
+        else if (e.clientY > gridRect.bottom - 26) grid.scrollTop += 14;
+
         const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.measure-cell');
         if (over && grid.contains(over)) {
           const idx = Number(over.dataset.index);

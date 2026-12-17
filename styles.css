@@ -219,12 +219,14 @@ html, body {
 .song-picker-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  min-width: 0;
+  flex: 0 1 auto;
   background: transparent;
   border: 1px solid transparent;
   border-radius: 8px;
-  padding: 2px 6px;
-  margin: -2px -6px;
+  padding: 2px 5px;
+  margin: -2px -5px;
   color: var(--text);
   cursor: pointer;
   max-width: 100%;
@@ -313,18 +315,20 @@ html, body {
 
 .score-meta-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: space-between;
   align-items: center;
-  gap: 4px 10px;
+  gap: 6px;
 }
 
 .score-title {
   margin: 0;
-  font-size: 1rem;
+  font-size: 0.98rem;
   font-weight: 800;
   line-height: 1.2;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .score-subtitle {
@@ -334,13 +338,13 @@ html, body {
 }
 
 .center-guides {
-  flex: 1 1 200px;
+  flex: 0 0 auto;
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
   justify-content: center;
-  gap: 6px 14px;
+  gap: 5px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .guide-pill {
@@ -1243,18 +1247,52 @@ input[type="range"] {
   color: var(--text);
 }
 
+.loop-quick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
 @media (max-width: 600px) {
-  .song-drawer-summary .drawer-title {
-    order: 1;
+  .score-meta-row {
+    gap: 4px;
   }
 
-  .song-drawer-summary #drawerCurrentSong {
-    order: 2;
+  .score-title {
+    font-size: 0.9rem;
   }
 
-  .song-drawer-summary .part-spotlight-mid {
-    order: 3;
-    flex: 1 0 100%;
-    padding-top: 2px;
+  .part-pill-mini {
+    font-size: 0.64rem;
+    padding: 1px 5px;
+  }
+
+  .guide-pill-scale {
+    font-size: 0.72rem;
+  }
+
+  .guide-pill-chord {
+    font-size: 0.92rem;
+  }
+
+  .score-right {
+    gap: 5px;
+  }
+
+  .beat-dots {
+    gap: 3px;
+  }
+
+  .beat-dot {
+    width: 9px;
+    height: 9px;
+  }
+
+  .measure-badge {
+    font-size: 0.74rem;
+    padding: 3px 6px;
   }
 }

@@ -179,6 +179,7 @@ export class AudioEngine {
     this.silenceVoices();
     this.anchorBeat = nowBeat;
     this.scheduledUntilBeat = nowBeat;
+    this.emitProgress(nowBeat);
     this.onStateChange?.(false);
   }
 

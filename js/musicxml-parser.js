@@ -412,11 +412,28 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
     });
   });
 
+  const leadVocal = vocalParts[0] || null;
+  const leadHasVocal = new Array(measureMeta.length).fill(false);
+  if (leadVocal) {
+    leadVocal.notes.forEach((n) => {
+      if (n.measureIndex >= 0 && n.measureIndex < leadHasVocal.length) {
+        leadHasVocal[n.measureIndex] = true;
+      }
+    });
+  }
+
+  let leadSilenceRun = 0;
   for (let i = 0; i < measureMeta.length; i++) {
     const prevHasVocal = i > 0 ? measureMeta[i - 1].hasVocal : false;
-    if (measureMeta[i].hasVocal && !prevHasVocal) {
+    const leadEnter =
+      leadVocal &&
+      vocalParts.length > 1 &&
+      leadHasVocal[i] &&
+      leadSilenceRun >= 2;
+    if ((measureMeta[i].hasVocal && !prevHasVocal) || leadEnter) {
       measureMeta[i].vocalStartPhrase = true;
     }
+    leadSilenceRun = leadHasVocal[i] ? 0 : leadSilenceRun + 1;
   }
 
   const firstM = measureMeta[0] || { keyFifths: 0, keyMode: 'major' };

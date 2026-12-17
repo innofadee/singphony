@@ -14,17 +14,17 @@
   <meta name="mobile-web-app-capable" content="yes" />
 
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg?v=23" />
-  <link rel="apple-touch-icon" href="./icons/icon.svg?v=23" />
-  <link rel="stylesheet" href="./styles.css?v=23" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg?v=24" />
+  <link rel="apple-touch-icon" href="./icons/icon.svg?v=24" />
+  <link rel="stylesheet" href="./styles.css?v=24" />
 </head>
 <body>
   <div class="app">
     <!-- Slim Top Title Bar -->
     <header class="topbar">
       <div class="brand">
-        <img class="brand-icon" src="./icons/icon.svg?v=23" alt="" width="18" height="18" />
-        <span class="brand-title">SINGPHONY <span class="badge">v0.4.5</span></span>
+        <img class="brand-icon" src="./icons/icon.svg?v=24" alt="" width="18" height="18" />
+        <span class="brand-title">SINGPHONY <span class="badge">v0.4.6</span></span>
       </div>
       <span id="scoreSubtitle" class="score-subtitle">Singphony 練唱播放器</span>
     </header>
@@ -116,16 +116,27 @@
         </div>
       </details>
 
+      <div class="loop-quick-bar">
+        <div class="head-actions">
+          <span id="loopRangeBadge" class="pill">全曲</span>
+          <button id="loopToggleBtn" class="toggle-chip loop-head-toggle" type="button" aria-pressed="false">
+            循環：關
+          </button>
+        </div>
+        <div class="loop-quick-actions">
+          <button id="pickLoopBtn" class="chip-small" type="button">點兩格設 A-B</button>
+          <button id="setHereABtn" class="chip-small" type="button">設A</button>
+          <button id="setHereBBtn" class="chip-small" type="button">設B</button>
+          <button id="clearLoopBtn" class="link-btn" type="button">重設</button>
+        </div>
+      </div>
+
+      <p class="hint-text hidden" id="loopHint"></p>
+
       <details id="loopSettingsDrawer" class="inline-drawer">
         <summary class="inline-drawer-summary loop-bottom-summary">
-          <div class="head-actions">
-            <span>🔁 循環</span>
-            <span id="loopRangeBadge" class="pill">全曲</span>
-            <button id="loopToggleBtn" class="toggle-chip loop-head-toggle" type="button" aria-pressed="false">
-              循環：關
-            </button>
-          </div>
-          <span class="inline-drawer-tip">拖曳小節或展開設定 ▾</span>
+          <span>⚙️ 手動輸入小節數字</span>
+          <span class="inline-drawer-tip">展開輸入 A / B ▾</span>
         </summary>
         <div class="inline-drawer-body">
           <div class="loop-inputs">
@@ -138,15 +149,6 @@
               <input id="loopEndInput" type="number" min="1" value="4" />
             </label>
           </div>
-
-          <div class="loop-quick-actions">
-            <button id="setHereABtn" class="chip-small" type="button">設目前為 A</button>
-            <button id="setHereBBtn" class="chip-small" type="button">設目前為 B</button>
-            <button id="pickLoopBtn" class="chip-small" type="button">點兩格設 A-B</button>
-            <button id="clearLoopBtn" class="link-btn" type="button">重設全曲</button>
-          </div>
-
-          <p class="hint-text hidden" id="loopHint"></p>
         </div>
       </details>
     </section>
@@ -229,7 +231,7 @@
     </details>
 
     <footer class="footer">
-      Singphony v0.4.5 · by innofadee
+      Singphony v0.4.6 · by innofadee
     </footer>
   </div>
 
@@ -256,6 +258,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=23"></script>
+  <script type="module" src="./js/app.js?v=24"></script>
 </body>
 </html>
