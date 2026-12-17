@@ -71,21 +71,7 @@
       </div>
 
       <div id="karaokeWrap" class="karaoke-wrap">
-        <div id="singingGrid" class="singing-grid" aria-label="雙列 16 步唱名與歌詞網格">
-          <div class="sg-row-wrap is-current">
-            <div class="sg-row-label" id="sgCurLabel">M1</div>
-            <div class="sg-track">
-              <div class="sg-playhead hidden" id="sgPlayhead"></div>
-              <div class="sg-grid" id="sgCurGrid"></div>
-            </div>
-          </div>
-          <div class="sg-row-wrap is-next">
-            <div class="sg-row-label" id="sgNextLabel">M2</div>
-            <div class="sg-track">
-              <div class="sg-grid" id="sgNextGrid"></div>
-            </div>
-          </div>
-        </div>
+        <div id="singingGrid" class="singing-grid" aria-label="4 列 16 步唱名與歌詞網格"></div>
       </div>
 
       <!-- Transport Controls -->
@@ -129,22 +115,25 @@
       </details>
     </section>
 
-    <!-- 3. A-B Measure Grid (always visible) + Collapsible A-B Loop Settings -->
+    <!-- 3. A-B Measure Grid (top) + Bottom A-B Controls -->
     <section class="card loop-card">
-      <div class="card-head">
-        <h2>🔁 段落循環 (A-B)</h2>
-        <div class="head-actions">
-          <span id="loopRangeBadge" class="pill">全曲</span>
-          <button id="loopToggleBtn" class="toggle-chip loop-head-toggle" type="button" aria-pressed="false">
-            循環：關
-          </button>
-        </div>
+      <div id="cueJumpWrap" class="cue-jump-wrap hidden">
+        <span class="cue-jump-label">快速進唱 / 段落：</span>
+        <div id="cueJumpBar" class="cue-jump-bar" role="group" aria-label="快速跳轉進唱小節"></div>
       </div>
 
+      <div id="measureGrid" class="measure-grid" aria-label="小節時間軸（可拖曳選取 A-B 循環）"></div>
+
       <details id="loopSettingsDrawer" class="inline-drawer">
-        <summary class="inline-drawer-summary">
-          <span>⚙️ 設定 A-B 起終點</span>
-          <span class="inline-drawer-tip">展開輸入小節 / 快速設 A・B</span>
+        <summary class="inline-drawer-summary loop-bottom-summary">
+          <div class="head-actions">
+            <span>🔁 循環</span>
+            <span id="loopRangeBadge" class="pill">全曲</span>
+            <button id="loopToggleBtn" class="toggle-chip loop-head-toggle" type="button" aria-pressed="false">
+              循環：關
+            </button>
+          </div>
+          <span class="inline-drawer-tip">拖曳小節或展開設定 ▾</span>
         </summary>
         <div class="inline-drawer-body">
           <div class="loop-inputs">
@@ -168,13 +157,6 @@
           <p class="hint-text hidden" id="loopHint"></p>
         </div>
       </details>
-
-      <div id="cueJumpWrap" class="cue-jump-wrap hidden">
-        <span class="cue-jump-label">快速進唱 / 段落：</span>
-        <div id="cueJumpBar" class="cue-jump-bar" role="group" aria-label="快速跳轉進唱小節"></div>
-      </div>
-
-      <div id="measureGrid" class="measure-grid" aria-label="小節時間軸"></div>
     </section>
 
     <!-- 5. Collapsible Advanced Settings -->

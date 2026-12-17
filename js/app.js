@@ -28,6 +28,10 @@ class SingphonyApp {
     this.curRowSegments = [];
     this.lastSingingGridKey = '';
     this.lastSingingTarget = '';
+    this.singingRows = [];
+    this.manualGridScrollUntil = 0;
+    this.dragState = null;
+    this.suppressNextCellClick = false;
     this.activeSongId = null;
     this.spotlightPartId = null;
     this.publicSongs = [];
@@ -46,11 +50,7 @@ class SingphonyApp {
       guideChord: document.getElementById('guideChord'),
       guideKey: document.getElementById('guideKey'),
       guideCountIn: document.getElementById('guideCountIn'),
-      sgCurLabel: document.getElementById('sgCurLabel'),
-      sgNextLabel: document.getElementById('sgNextLabel'),
-      sgCurGrid: document.getElementById('sgCurGrid'),
-      sgNextGrid: document.getElementById('sgNextGrid'),
-      sgPlayhead: document.getElementById('sgPlayhead'),
+      singingGrid: document.getElementById('singingGrid'),
       beatDots: document.getElementById('beatDots'),
       bpmInlineVal: document.getElementById('bpmInlineVal'),
       timeSigBadge: document.getElementById('timeSigBadge'),
@@ -95,7 +95,9 @@ class SingphonyApp {
       chordSourceHint: document.getElementById('chordSourceHint'),
     };
 
+    this.initSingingRows();
     this.bindEvents();
+    this.bindMeasureGridDrag();
     this.registerServiceWorker();
     this.loadPublicLibrary();
   }
@@ -514,7 +516,7 @@ class SingphonyApp {
       btn.addEventListener('click', () => {
         this.handleMeasureClick(idx);
         const targetCell = this.el.measureGrid.querySelector(`.measure-cell[data-index="${idx}"]`);
-        targetCell?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        this.scrollCellInsideGrid(targetCell);
       });
       frag.appendChild(btn);
     });
@@ -578,7 +580,169 @@ class SingphonyApp {
     this.el.measureGrid.appendChild(frag);
   }
 
+  initSingingRows() {
+    const container = this.el.singingGrid;
+    if (!container) return;
+    container.innerHTML = '';
+    this.singingRows = [];
+
+    for (let r = 0; r < 4; r++) {
+      const wrap = document.createElement('div');
+      wrap.className = `sg-row-wrap ${r === 0 ? 'is-current' : 'is-future'}`;
+      const label = document.createElement('div');
+      label.className = 'sg-row-label';
+      label.textContent = `M${r + 1}`;
+
+      const track = document.createElement('div');
+      track.className = 'sg-track';
+      if (r === 0) {
+        const ph = document.createElement('div');
+        ph.className = 'sg-playhead hidden';
+        ph.id = 'sgPlayhead';
+        this.el.sgPlayhead = ph;
+        track.appendChild(ph);
+      }
+
+      const grid = document.createElement('div');
+      grid.className = 'sg-grid';
+      track.appendChild(grid);
+      wrap.append(label, track);
+      container.appendChild(wrap);
+      this.singingRows.push({ wrap, label, grid });
+    }
+  }
+
+  scrollCellInsideGrid(cellEl) {
+    const grid = this.el.measureGrid;
+    if (!grid || !cellEl) return;
+    const cellTop = cellEl.offsetTop - grid.offsetTop;
+    const cellBottom = cellTop + cellEl.offsetHeight;
+    if (cellTop < grid.scrollTop || cellBottom > grid.scrollTop + grid.clientHeight) {
+      grid.scrollTo({ top: Math.max(0, cellTop - 8), behavior: 'smooth' });
+    }
+  }
+
+  bindMeasureGridDrag() {
+    const grid = this.el.measureGrid;
+    if (!grid) return;
+
+    grid.addEventListener('scroll', () => {
+      if (!this.dragState?.dragging) {
+        this.manualGridScrollUntil = Date.now() + 3000;
+      }
+    }, { passive: true });
+
+    const clearPreview = () => {
+      grid.querySelectorAll('.measure-cell.drag-preview').forEach((c) => c.classList.remove('drag-preview'));
+    };
+
+    const paintPreview = (a, b) => {
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      grid.querySelectorAll('.measure-cell').forEach((c) => {
+        const idx = Number(c.dataset.index);
+        c.classList.toggle('drag-preview', idx >= lo && idx <= hi);
+      });
+    };
+
+    const cancelDrag = () => {
+      if (this.dragState?.holdTimer) clearTimeout(this.dragState.holdTimer);
+      grid.classList.remove('is-dragging');
+      clearPreview();
+      this.dragState = null;
+    };
+
+    grid.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      const cell = e.target.closest('.measure-cell');
+      if (!cell || !this.score) return;
+      const startIdx = Number(cell.dataset.index);
+      const isMouse = e.pointerType === 'mouse';
+
+      const state = {
+        pointerId: e.pointerId,
+        isMouse,
+        startIdx,
+        curIdx: startIdx,
+        startX: e.clientX,
+        startY: e.clientY,
+        dragging: false,
+        holdTimer: null,
+      };
+      this.dragState = state;
+
+      if (!isMouse) {
+        state.holdTimer = setTimeout(() => {
+          if (this.dragState !== state) return;
+          state.dragging = true;
+          grid.classList.add('is-dragging');
+          paintPreview(state.startIdx, state.curIdx);
+          this.showStatus('拖曳至結束小節放開即可設定 A-B 循環');
+        }, 240);
+      }
+    });
+
+    grid.addEventListener('pointermove', (e) => {
+      const state = this.dragState;
+      if (!state || state.pointerId !== e.pointerId) return;
+      const dist = Math.hypot(e.clientX - state.startX, e.clientY - state.startY);
+
+      if (!state.dragging) {
+        if (state.isMouse && dist > 7) {
+          state.dragging = true;
+          grid.classList.add('is-dragging');
+          paintPreview(state.startIdx, state.curIdx);
+        } else if (!state.isMouse && dist > 10) {
+          // User is scrolling the grid vertically on touch — abort hold timer
+          cancelDrag();
+          return;
+        }
+      }
+
+      if (state.dragging) {
+        e.preventDefault();
+        const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.measure-cell');
+        if (over && grid.contains(over)) {
+          const idx = Number(over.dataset.index);
+          if (idx !== state.curIdx) {
+            state.curIdx = idx;
+            paintPreview(state.startIdx, state.curIdx);
+          }
+        }
+      }
+    });
+
+    const finishDrag = (e) => {
+      const state = this.dragState;
+      if (!state || state.pointerId !== e.pointerId) return;
+      if (state.holdTimer) clearTimeout(state.holdTimer);
+      grid.classList.remove('is-dragging');
+      clearPreview();
+
+      if (state.dragging) {
+        const a = Math.min(state.startIdx, state.curIdx);
+        const b = Math.max(state.startIdx, state.curIdx);
+        this.suppressNextCellClick = true;
+        setTimeout(() => { this.suppressNextCellClick = false; }, 120);
+        this.engine.setLoopRange(a, b);
+        this.syncLoopInputs();
+        this.setLoopEnabled(true);
+        const mA = this.score.measures[a]?.number || String(a + 1);
+        const mB = this.score.measures[b]?.number || String(b + 1);
+        this.showStatus(a === b ? `已循環單小節 M${mA}` : `已拖曳設定循環：M${mA} ～ M${mB}`);
+        if (!this.engine.isPlaying || this.lastActiveMeasureIdx < a || this.lastActiveMeasureIdx > b) {
+          this.engine.seekToMeasure(a);
+        }
+      }
+      this.dragState = null;
+    };
+
+    grid.addEventListener('pointerup', finishDrag);
+    grid.addEventListener('pointercancel', cancelDrag);
+  }
+
   handleMeasureClick(idx) {
+    if (this.suppressNextCellClick) return;
     if (this.pickLoopStep === 1) {
       this.tempLoopA = idx;
       this.pickLoopStep = 2;
@@ -819,9 +983,11 @@ class SingphonyApp {
     segments.forEach((seg) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `k-note${seg.isRest ? ' is-rest' : ''}${seg.stepSpan <= 1 ? ' is-narrow' : ''}`;
+      btn.className = `k-note${seg.isRest ? ' is-rest' : ''}${seg.stepSpan <= 2 ? ' is-narrow' : ''}`;
       btn.style.setProperty('--note-steps', String(seg.stepSpan));
 
+      const topEl = document.createElement('span');
+      topEl.className = 'k-top';
       const solEl = document.createElement('span');
       solEl.className = 'k-sol';
       const pitchEl = document.createElement('span');
@@ -836,7 +1002,8 @@ class SingphonyApp {
         pitchEl.textContent = info.note;
       }
 
-      btn.append(solEl, pitchEl);
+      topEl.append(solEl, pitchEl);
+      btn.appendChild(topEl);
       if (hasAnyLyrics) {
         const lyrEl = document.createElement('span');
         lyrEl.className = 'k-lyric';
@@ -863,39 +1030,70 @@ class SingphonyApp {
     return cellEntries;
   }
 
-  getNextBarInfo(curIdx) {
-    if (!this.score) return { measure: null, label: '—' };
-    if (this.engine.loopEnabled && curIdx >= this.engine.loopEndMeasure) {
-      const m = this.score.measures[this.engine.loopStartMeasure] || null;
-      return { measure: m, label: m ? `↻M${m.number}` : '—' };
+  getVisibleBarEntries(curIdx) {
+    if (!this.score) return [];
+    const total = this.score.measures.length;
+    const rows = [];
+    let ptr = curIdx;
+    let wrapped = false;
+
+    for (let r = 0; r < 4; r++) {
+      if (r === 0) {
+        const m = this.score.measures[ptr] || null;
+        rows.push({ measure: m, label: m ? `M${m.number}` : '—' });
+        continue;
+      }
+      if (this.engine.loopEnabled && ptr >= this.engine.loopEndMeasure) {
+        ptr = this.engine.loopStartMeasure;
+        wrapped = true;
+      } else {
+        ptr += 1;
+      }
+      if (ptr >= total) {
+        rows.push({ measure: null, label: '終' });
+      } else {
+        const m = this.score.measures[ptr];
+        rows.push({ measure: m, label: wrapped ? `↻M${m.number}` : `M${m.number}` });
+        wrapped = false;
+      }
     }
-    const nextM = this.score.measures[curIdx + 1] || null;
-    return { measure: nextM, label: nextM ? `M${nextM.number}` : '終' };
+    return rows;
   }
 
   syncKaraokeHighlight({ isCountIn, beat, measure, guideIndex, upcomingGuideIndex }) {
-    if (!this.score || !measure) return;
+    if (!this.score || !measure || this.singingRows.length === 0) return;
     const timeline = this.engine.getGuideTimeline();
     const hasAnyLyrics = timeline.some((n) => Boolean(n.lyric));
-    const nextInfo = this.getNextBarInfo(measure.index);
-    const gridKey = `${measure.index}:${nextInfo.measure?.index ?? -1}:${nextInfo.label}:${this.engine.transpose}:${timeline.length}`;
+    const entries = this.getVisibleBarEntries(measure.index);
+    const gridKey = [
+      entries.map((e) => `${e.measure?.index ?? -1}${e.label}`).join(','),
+      this.engine.transpose,
+      this.spotlightPartId ?? 'all',
+      timeline.length,
+    ].join('|');
 
     if (gridKey !== this.lastSingingGridKey) {
       this.lastSingingGridKey = gridKey;
       this.lastSingingTarget = '';
-      this.el.sgCurLabel.textContent = `M${measure.number}`;
-      this.el.sgNextLabel.textContent = nextInfo.label;
-      this.curRowSegments = this.renderMeasureRow(this.el.sgCurGrid, measure, timeline, hasAnyLyrics);
-      this.renderMeasureRow(this.el.sgNextGrid, nextInfo.measure, timeline, hasAnyLyrics);
+      entries.forEach((entry, rIdx) => {
+        const row = this.singingRows[rIdx];
+        if (!row) return;
+        row.wrap.classList.toggle('hidden', rIdx > 0 && !entry.measure && entries[rIdx - 1]?.measure === null);
+        row.label.textContent = entry.label;
+        const cells = this.renderMeasureRow(row.grid, entry.measure, timeline, hasAnyLyrics);
+        if (rIdx === 0) this.curRowSegments = cells;
+      });
     }
 
-    // Update playhead line across the current 16-step singing bar
-    if (this.engine.isPlaying && !isCountIn && measure.durationBeats > 0) {
-      const pct = Math.max(0, Math.min(100, ((beat - measure.startBeat) / measure.durationBeats) * 100));
-      this.el.sgPlayhead.style.left = `${pct}%`;
-      this.el.sgPlayhead.classList.remove('hidden');
-    } else {
-      this.el.sgPlayhead.classList.add('hidden');
+    // Update playhead line across row 0
+    if (this.el.sgPlayhead) {
+      if (this.engine.isPlaying && !isCountIn && measure.durationBeats > 0) {
+        const pct = Math.max(0, Math.min(100, ((beat - measure.startBeat) / measure.durationBeats) * 100));
+        this.el.sgPlayhead.style.left = `${pct}%`;
+        this.el.sgPlayhead.classList.remove('hidden');
+      } else {
+        this.el.sgPlayhead.classList.add('hidden');
+      }
     }
 
     const isActive = guideIndex >= 0;
@@ -956,8 +1154,8 @@ class SingphonyApp {
       const nextCell = this.el.measureGrid.querySelector(`.measure-cell[data-index="${measure.index}"]`);
       if (nextCell) {
         nextCell.classList.add('playing');
-        if (this.engine.isPlaying) {
-          nextCell.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        if (this.engine.isPlaying && !this.dragState?.dragging && Date.now() >= this.manualGridScrollUntil) {
+          this.scrollCellInsideGrid(nextCell);
         }
       }
       this.el.cueJumpBar.querySelectorAll('.cue-jump-btn').forEach((btn) => {

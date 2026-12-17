@@ -394,16 +394,19 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
 
   assignSmartPartNames(parts);
 
-  // Build per-measure singing reference cues (vocal entry, lyric snippet)
+  // Build per-measure singing reference cues (vocal entry, single-part lyric snippet)
   const vocalParts = parts.filter((p) => p.role === 'vocal');
   const guideParts = vocalParts.length > 0 ? vocalParts : parts;
   guideParts.forEach((part) => {
+    const measuresWithLyricsBefore = new Set(
+      measureMeta.filter((m) => m.lyricSnippet.length > 0).map((m) => m.index)
+    );
     part.notes.forEach((n) => {
       const m = measureMeta[n.measureIndex];
       if (!m) return;
       m.hasVocal = true;
       if (m.firstVocalMidi === null) m.firstVocalMidi = n.midi;
-      if (n.lyric && m.lyricSnippet.length < 5) {
+      if (n.lyric && !measuresWithLyricsBefore.has(m.index) && m.lyricSnippet.length < 6) {
         m.lyricSnippet += n.lyric;
       }
     });
