@@ -175,6 +175,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       gap: 8px;
     }
     .m-card.is-all-rest { opacity: 0.65; }
+    .m-card.is-playing-bar {
+      border-color: rgba(96, 165, 250, 0.78);
+      box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.35);
+    }
     .m-head {
       display: flex;
       flex-wrap: wrap;
@@ -440,7 +444,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="row">
           <input id="jumpMeasureInput" type="number" min="1" placeholder="跳至小節" style="width: 105px;" />
           <button id="jumpMeasureBtn" class="btn btn-sm" type="button">跳轉</button>
-          <button id="stopAudioBtn" class="btn btn-sm btn-ghost" type="button">⏹ 停止試聽</button>
+          <button id="continuousPlayBtn" class="btn btn-sm btn-primary btn-toggle" type="button" title="從目前位置或上次暫停處連續播放（空白鍵可隨時開始/暫停）">▶ 連續試聽</button>
+          <button id="stopAudioBtn" class="btn btn-sm btn-ghost" type="button">⏹ 停止</button>
         </div>
       </div>
 
@@ -450,6 +455,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
   <div class="sticky-bar">
     <span id="statusMsg" class="status"></span>
+    <button id="stickyPlayBtn" class="btn btn-toggle" type="button" title="連續播放 / 暫停檢查歌詞（空白鍵快捷）">▶ 連續試聽</button>
     <button id="saveLocalBtn" class="btn btn-primary" type="button">💾 儲存至本機</button>
     <button id="savePushBtn" class="btn btn-green" type="button">🚀 儲存並推上 GitHub</button>
     <button id="closeBtn" class="btn btn-ghost" type="button">完成並關閉</button>
@@ -472,7 +478,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
     let audioCtx = null;
     let stopTimerIds = [];
+    let activeToneNodes = [];
     let playingHighlightEl = null;
+    let playingBarEl = null;
+    let playRunId = 0;
+    let playbackState = { active: false, continuous: false, measureIndex: 0, resumeMeasureIndex: null };
 
     const songSelect = document.getElementById('songSelect');
     const titleInput = document.getElementById('titleInput');
@@ -492,6 +502,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const clearTailLyricsCheck = document.getElementById('clearTailLyricsCheck');
     const pageSelect = document.getElementById('pageSelect');
     const jumpMeasureInput = document.getElementById('jumpMeasureInput');
+    const continuousPlayBtn = document.getElementById('continuousPlayBtn');
+    const stickyPlayBtn = document.getElementById('stickyPlayBtn');
     const measuresList = document.getElementById('measuresList');
     const statusMsg = document.getElementById('statusMsg');
 
@@ -508,19 +520,71 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       if (audioCtx.state === 'suspended') audioCtx.resume();
     }
 
-    function stopAudition() {
+    function updatePlayButtonsUI() {
+      const part = getActivePart();
+      const totalM = part?.measures.length || 0;
+      const curMNum = (playbackState.measureIndex ?? 0) + 1;
+      const resMNum = playbackState.resumeMeasureIndex != null ? playbackState.resumeMeasureIndex + 1 : null;
+      const isCont = playbackState.active && playbackState.continuous;
+      [continuousPlayBtn, stickyPlayBtn].forEach((btn) => {
+        if (!btn) return;
+        btn.classList.toggle('active', isCont);
+        btn.setAttribute('aria-pressed', String(isCont));
+        if (isCont) {
+          btn.textContent = `⏸ 暫停連播 (M${curMNum}/${totalM})`;
+        } else if (resMNum != null && resMNum <= totalM) {
+          btn.textContent = `▶ 繼續連播 (M${resMNum})`;
+        } else {
+          btn.textContent = '▶ 連續試聽';
+        }
+      });
+    }
+
+    function stopAudition(preserveResume = false) {
+      const wasContinuous = playbackState.active && playbackState.continuous;
+      const stoppedAt = playbackState.measureIndex;
+      playRunId++;
       stopTimerIds.forEach((id) => clearTimeout(id));
       stopTimerIds = [];
+      activeToneNodes.forEach(({ osc, env }) => {
+        try {
+          if (audioCtx) {
+            const now = audioCtx.currentTime;
+            env.gain.cancelScheduledValues(now);
+            env.gain.setValueAtTime(Math.max(0.0001, env.gain.value), now);
+            env.gain.exponentialRampToValueAtTime(0.0001, now + 0.02);
+            osc.stop(now + 0.025);
+          } else {
+            osc.stop();
+          }
+        } catch (_e) {}
+      });
+      activeToneNodes = [];
       if (playingHighlightEl) {
         playingHighlightEl.classList.remove('is-playing');
         playingHighlightEl = null;
       }
+      if (playingBarEl) {
+        playingBarEl.classList.remove('is-playing-bar');
+        playingBarEl = null;
+      }
+      playbackState.active = false;
+      playbackState.continuous = false;
+      if (preserveResume && wasContinuous) {
+        playbackState.resumeMeasureIndex = stoppedAt;
+        const mNum = getActivePart()?.measures[stoppedAt]?.number || (stoppedAt + 1);
+        setStatus(`已暫停於第 ${mNum} 小節 — 可直接調整歌詞，再按「繼續連播」或空白鍵`);
+      } else if (!preserveResume) {
+        playbackState.resumeMeasureIndex = null;
+      }
+      updatePlayButtonsUI();
     }
 
     function playSingleTone(midi, delaySec = 0, durSec = 0.35, gainLevel = 0.22) {
       if (midi == null || midi < 24 || midi > 108) return;
       ensureAudio();
       const t = audioCtx.currentTime + Math.max(0.01, delaySec);
+      const stopT = t + Math.max(0.1, durSec + 0.04);
       const freq = 440 * Math.pow(2, (midi - 69) / 12);
       const osc = audioCtx.createOscillator();
       const env = audioCtx.createGain();
@@ -531,8 +595,17 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       env.gain.exponentialRampToValueAtTime(0.0001, t + Math.max(0.08, durSec));
       osc.connect(env);
       env.connect(audioCtx.destination);
+      const nodeRec = { osc, env };
+      activeToneNodes.push(nodeRec);
+      osc.onended = () => {
+        activeToneNodes = activeToneNodes.filter((item) => item !== nodeRec);
+        try {
+          osc.disconnect();
+          env.disconnect();
+        } catch (_e) {}
+      };
       osc.start(t);
-      osc.stop(t + Math.max(0.1, durSec + 0.04));
+      osc.stop(stopT);
     }
 
     function pitchLabelToMidi(label) {
@@ -796,13 +869,51 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       renderMeasures();
     }
 
-    function auditionMeasure(measureIndex, cardEl) {
-      stopAudition();
-      ensureAudio();
+    function scheduleMeasureStep(measureIndex, continuous, runId) {
+      if (!currentSong || runId !== playRunId) return;
+      const focusPart = getActivePart();
+      if (!focusPart || measureIndex >= focusPart.measures.length) {
+        stopAudition(false);
+        if (continuous) setStatus('連續試聽完畢');
+        return;
+      }
+
+      playbackState.active = true;
+      playbackState.continuous = continuous;
+      playbackState.measureIndex = measureIndex;
+      if (continuous) playbackState.resumeMeasureIndex = measureIndex;
+      updatePlayButtonsUI();
+
+      // Auto-switch page if this measure is visible in the current filtered list on another page
+      const filteredList = getFilteredMeasures();
+      const filteredPos = filteredList.findIndex((m) => m.index === measureIndex);
+      if (filteredPos >= 0) {
+        const targetPage = Math.floor(filteredPos / PAGE_SIZE);
+        if (targetPage !== pageIdx) {
+          pageIdx = targetPage;
+          renderPageControls();
+          renderMeasures();
+        }
+      }
+
+      const cardEl = measuresList.querySelector(`.m-card[data-measure-index="${measureIndex}"]`);
+      if (playingBarEl) playingBarEl.classList.remove('is-playing-bar');
+      playingBarEl = cardEl || null;
+      if (playingBarEl) {
+        playingBarEl.classList.add('is-playing-bar');
+        if (continuous) {
+          playingBarEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
+
       const bpm = parseInt(bpmInput.value, 10) || currentSong.bpm || 72;
       const secPerBeat = 60 / bpm;
-      const partsToPlay = auditionAllPartsCheck.checked ? currentSong.parts : [getActivePart()];
-      let maxDurSec = 0.5;
+      const partsToPlay = auditionAllPartsCheck.checked ? currentSong.parts : [focusPart];
+      const focusM = focusPart.measures[measureIndex];
+      const noteDurSum = focusM ? focusM.notes.reduce((acc, n) => acc + (n.durationBeats || 0), 0) : 0;
+      const barBeats = Math.max(1, focusM?.measureBeats || noteDurSum || 4);
+      const barDurSec = barBeats * secPerBeat;
+      let maxDurSec = barDurSec;
 
       partsToPlay.forEach((p) => {
         if (!p) return;
@@ -820,22 +931,61 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         });
       });
 
-      // Highlight note cards in sequence for the active part
-      const focusPart = getActivePart();
-      const focusM = focusPart?.measures[measureIndex];
       if (focusM && cardEl) {
         const noteEls = cardEl.querySelectorAll('.note-cell');
         focusM.notes.forEach((n, idx) => {
           const offMs = (n.offsetBeats || 0) * secPerBeat * 1000;
           const id = setTimeout(() => {
+            if (runId !== playRunId) return;
             if (playingHighlightEl) playingHighlightEl.classList.remove('is-playing');
             playingHighlightEl = noteEls[idx] || null;
             if (playingHighlightEl) playingHighlightEl.classList.add('is-playing');
           }, offMs);
           stopTimerIds.push(id);
         });
-        const endId = setTimeout(() => stopAudition(), (maxDurSec + 0.15) * 1000);
+      }
+
+      if (continuous) {
+        const nextId = setTimeout(() => scheduleMeasureStep(measureIndex + 1, true, runId), barDurSec * 1000);
+        stopTimerIds.push(nextId);
+      } else {
+        const endId = setTimeout(() => {
+          if (runId === playRunId) stopAudition(false);
+        }, (maxDurSec + 0.15) * 1000);
         stopTimerIds.push(endId);
+      }
+    }
+
+    function auditionMeasure(measureIndex) {
+      stopAudition(false);
+      ensureAudio();
+      scheduleMeasureStep(measureIndex, false, playRunId);
+    }
+
+    function startContinuousPlayback(startMeasureIndex = null) {
+      if (!currentSong) return;
+      const part = getActivePart();
+      if (!part || part.measures.length === 0) return;
+      let startIdx = startMeasureIndex;
+      if (startIdx == null) {
+        if (playbackState.resumeMeasureIndex != null && playbackState.resumeMeasureIndex < part.measures.length) {
+          startIdx = playbackState.resumeMeasureIndex;
+        } else {
+          const slice = getFilteredMeasures().slice(pageIdx * PAGE_SIZE, (pageIdx + 1) * PAGE_SIZE);
+          startIdx = slice[0] ? slice[0].index : 0;
+        }
+      }
+      stopAudition(false);
+      ensureAudio();
+      setStatus(`連續試聽中（第 ${startIdx + 1} 小節起）— 發現錯字按暫停即可調整`);
+      scheduleMeasureStep(startIdx, true, playRunId);
+    }
+
+    function toggleContinuousPlayback() {
+      if (playbackState.active && playbackState.continuous) {
+        stopAudition(true);
+      } else {
+        startContinuousPlayback();
       }
     }
 
@@ -857,6 +1007,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         const card = document.createElement('div');
         const allRest = !m.notes.some((n) => !n.isRest);
         card.className = 'm-card' + (allRest ? ' is-all-rest' : '');
+        card.dataset.measureIndex = String(m.index);
 
         const head = document.createElement('div');
         head.className = 'm-head';
@@ -870,9 +1021,17 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         const playM = document.createElement('button');
         playM.type = 'button';
         playM.className = 'btn btn-sm';
-        playM.textContent = '▶ 試聽本小節';
-        playM.addEventListener('click', () => auditionMeasure(m.index, card));
-        leftHead.append(badge, playM);
+        playM.textContent = '▶ 試聽本節';
+        playM.addEventListener('click', () => auditionMeasure(m.index));
+
+        const playFromBtn = document.createElement('button');
+        playFromBtn.type = 'button';
+        playFromBtn.className = 'btn btn-sm btn-ghost';
+        playFromBtn.textContent = '▶▶ 從此連播';
+        playFromBtn.title = '從此小節起連續播放以邊聽邊核對歌詞（可隨時暫停修改）';
+        playFromBtn.addEventListener('click', () => startContinuousPlayback(m.index));
+
+        leftHead.append(badge, playM, playFromBtn);
 
         const headRight = document.createElement('div');
         headRight.className = 'm-head-right';
@@ -1175,7 +1334,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       renderPageControls();
       renderMeasures();
     });
-    document.getElementById('stopAudioBtn').addEventListener('click', stopAudition);
+    document.getElementById('continuousPlayBtn').addEventListener('click', toggleContinuousPlayback);
+    document.getElementById('stickyPlayBtn').addEventListener('click', toggleContinuousPlayback);
+    document.getElementById('stopAudioBtn').addEventListener('click', () => stopAudition(false));
+    document.addEventListener('keydown', (e) => {
+      if (e.code !== 'Space') return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      toggleContinuousPlayback();
+    });
 
     lyricStartMeasure.addEventListener('change', () => {
       const mIdx = Math.max(0, (parseInt(lyricStartMeasure.value, 10) || 1) - 1);
