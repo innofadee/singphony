@@ -37,8 +37,10 @@ class SingphonyApp {
     this.publicSongs = [];
 
     this.el = {
-      songDrawer: document.getElementById('songDrawer'),
-      drawerCurrentSong: document.getElementById('drawerCurrentSong'),
+      songPickerBtn: document.getElementById('songPickerBtn'),
+      activePartPill: document.getElementById('activePartPill'),
+      songPartModal: document.getElementById('songPartModal'),
+      closeModalBtn: document.getElementById('closeModalBtn'),
       statusBanner: document.getElementById('statusBanner'),
       publicSongList: document.getElementById('publicSongList'),
 
@@ -81,6 +83,7 @@ class SingphonyApp {
       loopStartInput: document.getElementById('loopStartInput'),
       loopEndInput: document.getElementById('loopEndInput'),
       cueJumpWrap: document.getElementById('cueJumpWrap'),
+      cueJumpCount: document.getElementById('cueJumpCount'),
       cueJumpBar: document.getElementById('cueJumpBar'),
       loopHint: document.getElementById('loopHint'),
       measureGrid: document.getElementById('measureGrid'),
@@ -221,12 +224,26 @@ class SingphonyApp {
       this.el.chordVolValue.textContent = `${pct}%`;
     });
 
+    this.el.songPickerBtn.addEventListener('click', () => this.openSongModal(true));
+    this.el.closeModalBtn.addEventListener('click', () => this.openSongModal(false));
+    this.el.songPartModal.addEventListener('click', (e) => {
+      if (e.target === this.el.songPartModal) this.openSongModal(false);
+    });
+
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape' && !this.el.songPartModal.classList.contains('hidden')) {
+        this.openSongModal(false);
+        return;
+      }
       if (e.code === 'Space' && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
         e.preventDefault();
         this.engine.play();
       }
     });
+  }
+
+  openSongModal(show) {
+    this.el.songPartModal.classList.toggle('hidden', !show);
   }
 
   async loadPublicLibrary() {
@@ -242,7 +259,7 @@ class SingphonyApp {
     if (this.publicSongs.length > 0 && !this.score) {
       await this.openLibrarySong(this.publicSongs[0], false);
     } else if (this.publicSongs.length === 0) {
-      this.el.songDrawer.open = true;
+      this.openSongModal(true);
       this.el.scoreTitle.textContent = '尚未有歌曲';
       this.el.scoreSubtitle.textContent = '請先於本機匯入樂譜並推上曲庫';
     }
@@ -253,7 +270,7 @@ class SingphonyApp {
     if (this.publicSongs.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'hint-text';
-      empty.textContent = '目前曲庫尚未加入歌曲，請先使用本機 Yazi (E s) 匯入並推上曲庫。';
+      empty.textContent = '目前曲庫尚未加入歌曲，請先使用本機 Yazi (s a) 匯入並推上曲庫。';
       frag.appendChild(empty);
     } else {
       this.publicSongs.forEach((song) => {
@@ -270,7 +287,7 @@ class SingphonyApp {
     this.el.publicSongList.appendChild(frag);
   }
 
-  async openLibrarySong(song, collapseDrawer = true) {
+  async openLibrarySong(song, closeAfter = true) {
     try {
       const res = await fetch(`./${song.file}?t=${Date.now()}`);
       if (!res.ok) throw new Error(`讀取歌曲失敗（HTTP ${res.status}）`);
@@ -280,8 +297,8 @@ class SingphonyApp {
       if (song.defaultBpm) parsed.defaultBpm = song.defaultBpm;
       this.loadScore(parsed);
       this.renderPublicLibrary();
-      if (collapseDrawer) {
-        this.el.songDrawer.open = false;
+      if (closeAfter) {
+        this.openSongModal(false);
         this.showStatus(`已載入「${parsed.title}」`);
       }
     } catch (err) {
@@ -300,9 +317,10 @@ class SingphonyApp {
     this.lastActiveMeasureIdx = -1;
     this.spotlightPartId = null;
 
-    this.el.drawerCurrentSong.textContent = score.title;
     this.el.scoreTitle.textContent = score.title;
     this.el.scoreSubtitle.textContent = score.subtitle;
+    this.el.activePartPill.classList.toggle('hidden', score.parts.length < 2);
+    this.el.activePartPill.textContent = '全體';
     this.el.totalMeasuresLabel.textContent = String(score.measures.length);
     this.el.loopStartInput.max = String(score.measures.length);
     this.el.loopEndInput.max = String(score.measures.length);
@@ -461,6 +479,7 @@ class SingphonyApp {
         p.solo = false;
       });
       this.el.spotlightHint.textContent = '全體均衡';
+      this.el.activePartPill.textContent = '全體';
     } else {
       let chosenName = '';
       this.score.parts.forEach((p) => {
@@ -471,11 +490,13 @@ class SingphonyApp {
         if (isTarget) chosenName = p.name.replace(/\s*\([^)]*\)/g, '').trim();
       });
       this.el.spotlightHint.textContent = `突出：${chosenName}`;
+      this.el.activePartPill.textContent = chosenName || '指定';
     }
     this.renderSpotlight();
     this.renderParts();
     this.renderKaraokeStrip();
     this.engine.emitProgress(this.engine.getCurrentBeat());
+    this.openSongModal(false);
   }
 
   renderChordSourceHint() {
@@ -501,6 +522,9 @@ class SingphonyApp {
     }
 
     this.el.cueJumpWrap.classList.remove('hidden');
+    if (this.el.cueJumpCount) {
+      this.el.cueJumpCount.textContent = `${cues.length} 處 ▾`;
+    }
     const frag = document.createDocumentFragment();
     cues.forEach(({ m, idx }) => {
       const btn = document.createElement('button');
@@ -550,6 +574,7 @@ class SingphonyApp {
       else if (isStart) abBadge = '<span class="m-ab-tag">A起</span>';
       else if (isEnd) abBadge = '<span class="m-ab-tag">B終</span>';
       else if (m.hasTimeChange) abBadge = `<span class="m-ab-tag">${m.beats}/${m.beatType}</span>`;
+      else if (m.vocalStartPhrase) abBadge = '<span class="m-entry-tag">🎤 進唱</span>';
 
       let cueText = '';
       if (m.section) {
