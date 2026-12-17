@@ -196,29 +196,82 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     }
     .chord-inline input { width: 92px; padding: 4px 8px; font-size: 0.84rem; }
     .notes-strip {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 7px;
+      display: grid;
+      grid-template-columns: repeat(var(--bar-steps, 16), minmax(50px, 1fr));
+      gap: 4px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+    .step-ruler {
+      display: grid;
+      grid-template-columns: repeat(var(--bar-steps, 16), minmax(50px, 1fr));
+      gap: 4px;
+      margin-bottom: -2px;
+      overflow-x: auto;
+    }
+    .step-tick {
+      font-size: 0.66rem;
+      font-weight: 700;
+      color: var(--muted);
+      border-left: 1px solid rgba(255, 255, 255, 0.1);
+      padding-left: 4px;
+      opacity: 0.55;
+      user-select: none;
+    }
+    .step-tick.is-beat {
+      color: var(--blue);
+      border-left-color: rgba(96, 165, 250, 0.45);
+      opacity: 0.95;
     }
     .note-cell {
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid var(--border);
+      grid-column: span var(--note-steps, 4);
+      min-width: 0;
+      background: rgba(59, 130, 246, 0.08);
+      border: 1px solid rgba(96, 165, 250, 0.28);
       border-radius: 10px;
-      padding: 6px;
+      padding: 5px 4px;
       display: flex;
       flex-direction: column;
       gap: 4px;
-      width: 92px;
       align-items: center;
+      position: relative;
+      overflow: hidden;
     }
-    .note-cell.is-tie { border-color: rgba(251, 191, 36, 0.4); }
+    .note-cell.is-rest {
+      background: rgba(255, 255, 255, 0.02);
+      border-style: dashed;
+      border-color: rgba(255, 255, 255, 0.14);
+      opacity: 0.72;
+    }
+    .note-cell.is-tie { border-color: rgba(251, 191, 36, 0.48); }
     .note-cell.is-paste-anchor {
       border-color: var(--green);
       box-shadow: 0 0 0 1px var(--green);
     }
     .note-cell.is-playing {
       border-color: var(--blue);
-      background: rgba(96, 165, 250, 0.18);
+      background: rgba(96, 165, 250, 0.26);
+    }
+    .dur-bar {
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #3b82f6, #8b5cf6);
+      opacity: 0.85;
+    }
+    .note-cell.is-rest .dur-bar {
+      background: rgba(255, 255, 255, 0.16);
+    }
+    .dur-label {
+      font-size: 0.66rem;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .hidden { display: none !important; }
+    .btn-toggle.active {
+      background: rgba(52, 211, 153, 0.18);
+      border-color: rgba(52, 211, 153, 0.5);
+      color: #6ee7b7;
     }
     .step-mini-row {
       display: flex;
@@ -232,8 +285,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       background: rgba(255, 255, 255, 0.05);
       color: var(--text);
       border-radius: 6px;
-      padding: 2px 0;
-      font-size: 0.72rem;
+      padding: 2px 1px;
+      font-size: 0.68rem;
       font-weight: 700;
       cursor: pointer;
     }
@@ -310,7 +363,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       <div id="partsGrid" class="parts-grid"></div>
     </div>
 
-    <div class="card">
+    <div id="lyricCard" class="card">
       <div class="row" style="justify-content: space-between;">
         <h2>快速批量貼上歌詞（支援從指定音符開始）</h2>
         <span id="pasteAnchorBadge" class="sub" style="color: var(--green);">目前起始點：第 1 小節 第 1 個有效音</span>
@@ -334,10 +387,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
     </div>
 
-    <div class="card">
+    <div id="lyricCard" class="card">
       <div class="row" style="justify-content: space-between;">
         <div id="partTabs" class="part-tabs"></div>
         <div class="row">
+          <button id="lyricModeBtn" class="btn btn-sm btn-toggle active" type="button" aria-pressed="true">📝 歌詞編輯：開</button>
           <label class="row" style="font-size: 0.82rem; color: var(--muted); cursor: pointer;">
             <input id="onlyActiveCheck" type="checkbox" checked />
             僅顯示有音符小節
@@ -385,6 +439,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     let pageIdx = 0;
     const PAGE_SIZE = 12;
     let pasteAnchor = { measureIdx: 0, noteIdx: -1 }; // noteIdx -1 means first valid note in measureIdx
+    let lyricEditEnabled = true;
 
     let audioCtx = null;
     let stopTimerIds = [];
@@ -397,6 +452,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const partTabs = document.getElementById('partTabs');
     const onlyActiveCheck = document.getElementById('onlyActiveCheck');
     const auditionAllPartsCheck = document.getElementById('auditionAllPartsCheck');
+    const lyricCard = document.getElementById('lyricCard');
+    const lyricModeBtn = document.getElementById('lyricModeBtn');
     const lyricStartMeasure = document.getElementById('lyricStartMeasure');
     const skipTiesCheck = document.getElementById('skipTiesCheck');
     const pasteAnchorBadge = document.getElementById('pasteAnchorBadge');
@@ -735,12 +792,35 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         head.append(leftHead, chordWrap);
         card.appendChild(head);
 
+        const totalNoteBeats = m.notes.reduce((acc, n) => acc + (n.durationBeats || 0), 0);
+        const barSteps = Math.max(4, Math.round(Math.max(m.measureBeats || 4, totalNoteBeats) * 4));
+        const stepsPerBeat = Math.max(1, Math.round((4 / (m.beatType || 4)) * 4));
+
+        const ruler = document.createElement('div');
+        ruler.className = 'step-ruler';
+        ruler.style.setProperty('--bar-steps', String(barSteps));
+        for (let s = 0; s < barSteps; s++) {
+          const tick = document.createElement('div');
+          const isBeat = s % stepsPerBeat === 0;
+          tick.className = 'step-tick' + (isBeat ? ' is-beat' : '');
+          tick.textContent = isBeat ? String(Math.floor(s / stepsPerBeat) + 1) : '·';
+          ruler.appendChild(tick);
+        }
+        card.appendChild(ruler);
+
         const strip = document.createElement('div');
         strip.className = 'notes-strip';
+        strip.style.setProperty('--bar-steps', String(barSteps));
         m.notes.forEach((n) => {
-          const isAnchor = pasteAnchor.measureIdx === m.index && pasteAnchor.noteIdx === n.index;
+          const noteSteps = Math.max(1, Math.round((n.durationBeats || 0.25) * 4));
+          const isAnchor = lyricEditEnabled && pasteAnchor.measureIdx === m.index && pasteAnchor.noteIdx === n.index;
           const cell = document.createElement('div');
-          cell.className = 'note-cell' + (n.isTieStop ? ' is-tie' : '') + (isAnchor ? ' is-paste-anchor' : '');
+          cell.className =
+            'note-cell' +
+            (n.isRest ? ' is-rest' : '') +
+            (n.isTieStop ? ' is-tie' : '') +
+            (isAnchor ? ' is-paste-anchor' : '');
+          cell.style.setProperty('--note-steps', String(noteSteps));
 
           const stepRow = document.createElement('div');
           stepRow.className = 'step-mini-row';
@@ -817,40 +897,50 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             n.dirty = true;
           });
 
-          const lyrOps = document.createElement('div');
-          lyrOps.className = 'step-mini-row';
-          const pullBtn = document.createElement('button');
-          pullBtn.type = 'button';
-          pullBtn.className = 'mini-act';
-          pullBtn.textContent = '⇤';
-          pullBtn.title = '刪除此字並把後方歌詞往前拉一格';
-          pullBtn.disabled = n.isRest;
-          pullBtn.addEventListener('click', () => shiftLyrics(m.index, n.index, -1));
+          const durBar = document.createElement('div');
+          durBar.className = 'dur-bar';
+          const durLbl = document.createElement('div');
+          durLbl.className = 'dur-label';
+          durLbl.textContent = `${Number((n.durationBeats || 0.25).toFixed(2))}拍 (${noteSteps}/16)`;
 
-          const anchorBtn = document.createElement('button');
-          anchorBtn.type = 'button';
-          anchorBtn.className = 'mini-act';
-          anchorBtn.textContent = '貼';
-          anchorBtn.title = '設為批量貼詞起點';
-          anchorBtn.disabled = n.isRest;
-          anchorBtn.addEventListener('click', () => {
-            pasteAnchor = { measureIdx: m.index, noteIdx: n.index };
-            lyricStartMeasure.value = String(m.index + 1);
-            updatePasteAnchorBadge();
-            updateLyricStats();
-            renderMeasures();
-          });
+          if (lyricEditEnabled) {
+            const lyrOps = document.createElement('div');
+            lyrOps.className = 'step-mini-row';
+            const pullBtn = document.createElement('button');
+            pullBtn.type = 'button';
+            pullBtn.className = 'mini-act';
+            pullBtn.textContent = '⇤';
+            pullBtn.title = '刪除此字並把後方歌詞往前拉一格';
+            pullBtn.disabled = n.isRest;
+            pullBtn.addEventListener('click', () => shiftLyrics(m.index, n.index, -1));
 
-          const pushBtn = document.createElement('button');
-          pushBtn.type = 'button';
-          pushBtn.className = 'mini-act';
-          pushBtn.textContent = '⇥';
-          pushBtn.title = '此格留白（延音），後方歌詞往右推一格';
-          pushBtn.disabled = n.isRest;
-          pushBtn.addEventListener('click', () => shiftLyrics(m.index, n.index, 1));
+            const anchorBtn = document.createElement('button');
+            anchorBtn.type = 'button';
+            anchorBtn.className = 'mini-act';
+            anchorBtn.textContent = '貼';
+            anchorBtn.title = '設為批量貼詞起點';
+            anchorBtn.disabled = n.isRest;
+            anchorBtn.addEventListener('click', () => {
+              pasteAnchor = { measureIdx: m.index, noteIdx: n.index };
+              lyricStartMeasure.value = String(m.index + 1);
+              updatePasteAnchorBadge();
+              updateLyricStats();
+              renderMeasures();
+            });
 
-          lyrOps.append(pullBtn, anchorBtn, pushBtn);
-          cell.append(stepRow, solEl, pIn, lIn, lyrOps);
+            const pushBtn = document.createElement('button');
+            pushBtn.type = 'button';
+            pushBtn.className = 'mini-act';
+            pushBtn.textContent = '⇥';
+            pushBtn.title = '此格留白（延音），後方歌詞往右推一格';
+            pushBtn.disabled = n.isRest;
+            pushBtn.addEventListener('click', () => shiftLyrics(m.index, n.index, 1));
+
+            lyrOps.append(pullBtn, anchorBtn, pushBtn);
+            cell.append(stepRow, solEl, pIn, lIn, lyrOps, durBar, durLbl);
+          } else {
+            cell.append(stepRow, solEl, pIn, durBar, durLbl);
+          }
           if (n.isTieStop) {
             const tag = document.createElement('span');
             tag.className = 'tie-tag';
@@ -876,6 +966,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const tokens = extractTokens(lyricPasteArea.value);
       lyricStats.textContent = `貼上字數：${tokens.length} 字 · 自起始點起可用音符格：${stream.length} 格`;
     }
+
+    lyricModeBtn.addEventListener('click', () => {
+      lyricEditEnabled = !lyricEditEnabled;
+      lyricModeBtn.classList.toggle('active', lyricEditEnabled);
+      lyricModeBtn.setAttribute('aria-pressed', String(lyricEditEnabled));
+      lyricModeBtn.textContent = lyricEditEnabled ? '📝 歌詞編輯：開' : '📝 歌詞編輯：關';
+      lyricCard.classList.toggle('hidden', !lyricEditEnabled);
+      renderMeasures();
+    });
 
     onlyActiveCheck.addEventListener('change', () => {
       pageIdx = 0;
@@ -1214,6 +1313,8 @@ def parse_song_for_ui(xml_path: Path, file_ref: str) -> dict:
         })
 
         divisions = 4
+        beats = 4
+        beat_type = 4
         measures_data = []
         singing_measures = 0
 
@@ -1221,6 +1322,12 @@ def parse_song_for_ui(xml_path: Path, file_ref: str) -> dict:
             div_text = m_el.findtext('attributes/divisions')
             if div_text:
                 divisions = max(1, int(float(div_text)))
+            beats_text = m_el.findtext('attributes/time/beats')
+            if beats_text:
+                beats = max(1, int(float(beats_text)))
+            bt_text = m_el.findtext('attributes/time/beat-type')
+            if bt_text:
+                beat_type = max(1, int(float(bt_text)))
             fifths_text = m_el.findtext('attributes/key/fifths')
             if p_idx == 0 and fifths_text is not None:
                 key_fifths = int(float(fifths_text))
@@ -1272,6 +1379,9 @@ def parse_song_for_ui(xml_path: Path, file_ref: str) -> dict:
             measures_data.append({
                 'index': m_idx,
                 'number': m_el.get('number') or str(m_idx + 1),
+                'beats': beats,
+                'beatType': beat_type,
+                'measureBeats': round(beats * (4.0 / beat_type), 4),
                 'notes': notes_data,
             })
 
