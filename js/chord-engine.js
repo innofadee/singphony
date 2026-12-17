@@ -151,7 +151,21 @@ function buildDiatonicCandidates(rootPc, mode, preferFlat) {
 
 export function inferChordsForScore(score) {
   const key = detectKeyProfile(score);
-  const candidates = buildDiatonicCandidates(key.rootPc, key.mode, key.preferFlat);
+  const baseFifths = score.keyFifths || 0;
+  const candCache = new Map();
+  const measureKey = (idx) => {
+    const m = score.measures[idx];
+    const f = m && typeof m.keyFifths === 'number' ? m.keyFifths : baseFifths;
+    if (f === baseFifths) return { rootPc: key.rootPc, mode: key.mode, preferFlat: key.preferFlat };
+    const mode = m.keyMode === 'minor' ? 'minor' : 'major';
+    return { rootPc: keyFifthsToRootPc(f, mode), mode, preferFlat: f < 0 };
+  };
+  const candidatesFor = (idx) => {
+    const k = measureKey(idx);
+    const id = `${k.rootPc}:${k.mode}:${k.preferFlat}`;
+    if (!candCache.has(id)) candCache.set(id, buildDiatonicCandidates(k.rootPc, k.mode, k.preferFlat));
+    return candCache.get(id);
+  };
 
   // Build per-measure weighted pitch-class histogram + half-bar histograms + lowest bass per half
   const measureHist = score.measures.map(() => new Array(12).fill(0));
@@ -198,6 +212,7 @@ export function inferChordsForScore(score) {
   });
 
   const pickBestForHist = (hist, idx, totalW, prevR, isStartOrEnd = true) => {
+    const candidates = candidatesFor(idx);
     let best = candidates[0];
     let bestScore = -Infinity;
     candidates.forEach((cand) => {
@@ -233,7 +248,8 @@ export function inferChordsForScore(score) {
     return { best, bestScore };
   };
 
-  const makeAutoChord = (cand, bInfo, beatOffset) => {
+  const makeAutoChord = (cand, bInfo, beatOffset, mIdx = 0) => {
+    const pf = measureKey(mIdx).preferFlat;
     const bassMidi = bInfo.downbeatPc !== null ? bInfo.downbeatMidi : bInfo.lowMidi;
     const bassCandidatePc = bInfo.downbeatPc !== null ? bInfo.downbeatPc : bInfo.lowPc;
     let bassPc;
@@ -246,9 +262,9 @@ export function inferChordsForScore(score) {
       bassPc = bassCandidatePc;
     }
     const label =
-      pcToName(cand.rootPc, key.preferFlat) +
+      pcToName(cand.rootPc, pf) +
       cand.quality +
-      (typeof bassPc === 'number' ? '/' + pcToName(bassPc, key.preferFlat) : '');
+      (typeof bassPc === 'number' ? '/' + pcToName(bassPc, pf) : '');
     return {
       rootPc: cand.rootPc,
       quality: cand.quality,
@@ -273,7 +289,7 @@ export function inferChordsForScore(score) {
         const w0 = halfHist[idx][0].reduce((a, b) => a + b, 0);
         const hUse = w0 >= totalW * 0.2 ? halfHist[idx][0] : hist;
         const { best } = pickBestForHist(hUse, idx, w0 >= totalW * 0.2 ? w0 : totalW, prevRole, idx === 0);
-        const fillChord = makeAutoChord(best, measureBass[idx][0], 0);
+        const fillChord = makeAutoChord(best, measureBass[idx][0], 0, idx);
         m.chords = [fillChord, ...m.chords];
         prevRole = best.role;
         autoChordCount++;
@@ -309,8 +325,8 @@ export function inferChordsForScore(score) {
       const r1 = pickBestForHist(h1, idx, w1, r0.best.role, idx === score.measures.length - 1);
       if (r0.best.label !== r1.best.label && (r0.bestScore + r1.bestScore) / 2 > bestScore + 0.08) {
         const halfOffset = Math.max(1, Math.round((dur / 2) * 2) / 2);
-        const c0 = makeAutoChord(r0.best, measureBass[idx][0], 0);
-        const c1 = makeAutoChord(r1.best, measureBass[idx][1], halfOffset);
+        const c0 = makeAutoChord(r0.best, measureBass[idx][0], 0, idx);
+        const c1 = makeAutoChord(r1.best, measureBass[idx][1], halfOffset, idx);
         m.chord = c0;
         m.chords = [c0, c1];
         m.chordSource = 'auto';
@@ -323,7 +339,7 @@ export function inferChordsForScore(score) {
     const wholeBass = measureBass[idx][0].downbeatPc !== null || measureBass[idx][0].lowPc !== null
       ? measureBass[idx][0]
       : measureBass[idx][1];
-    const autoChord = makeAutoChord(best, wholeBass, 0);
+    const autoChord = makeAutoChord(best, wholeBass, 0, idx);
     m.chord = autoChord;
     m.chords = [autoChord];
     m.chordSource = 'auto';

@@ -27,6 +27,7 @@ from musicxml_utils import (  # noqa: E402
     build_harmony_element,
     normalize_chord_text,
     parse_chord_match,
+    repair_chord_ocr,
 )
 
 AMBIGUOUS_TOKEN_RE = re.compile(r'^[A-Za-z0-9#b♭♯/\(\)\+\-°ø△Δ\|]{1,12}$')
@@ -156,6 +157,7 @@ def suggest_chord_candidates(raw_txt: str, valid_match: re.Match | None) -> list
         candidates.extend(swaps[raw_txt])
 
     if not valid_match:
+        candidates.extend(repair_chord_ocr(raw_txt))
         # Recover slash chords where '/' was misread as '1', 'l', 'I', or '|' (e.g. G1D, G|D, GlD -> G/D)
         slash_fix = re.match(r'^([A-Ga-g][#b]?)[1lI\|]([A-Ga-g][#b]?)$', raw_txt)
         if slash_fix:
@@ -212,6 +214,161 @@ def crop_to_data_url(img: np.ndarray, x1: int, y1: int, x2: int, y2: int) -> str
     return 'data:image/png;base64,' + base64.b64encode(buf.tobytes()).decode('ascii')
 
 
+# ---------------------------------------------------------------------------
+# Lyric token helpers: CJK chars + Latin words (e.g. "Emmanuel") + Simplified->Traditional
+# ---------------------------------------------------------------------------
+_S2T = dict(zip(
+    '内虚飞这个们来时会为后见观说话难么离开关门间头发远动经过还进边点两总无书东业丛严乐习乡买乱争于亏云亚产亲仅从仑仓仪众优伙传伤伦伟侠侣侥侦侧俭债倾偿储儿兑党兰养兽冈册写军农冲决况冻净凉减凤击创划则刚剑剧劝办务动励劲势勋区医华协单卖卢卫却厅历压厌厕厢县参双变叙叠号叹吓吗启呐员响哑响唤啰啸喷嘱团园围图圣场坏块坚坛坟坠垄垒垦声壳处备复够头夺奋奖妇妈姗娱婴孙学宁宝实宠审宪宫宽宾对寻导寿将尔尘尝尽层属岁岂岗岛岭峡崭巩币帅师帐带帮幂并广庄庆库应庙废开异弃张弥弯弹强归当录彦彻征径忆忏态怀总恋恶恼悬惊惧惨惩惯愤愿慑懒戏战户扑执扩扫扬扰抚抛抢护报拟拥择挂挡挣挥损换捣据掷揽搀摄摆摇摊撑数断无旧显晒晓晕暂术机杀杂权条来杨杰极构枪柜标栏树样桥梦检楼欢欧歼残殴毁毕气氢汇汉污沟没沪泪泽洁洒浅测济浑浓涛涝润涨渐渔温湾溃满滚滥滨滩灭灯灵灾炉点炼烁烂烛烦烧热焕爱爷牵犹状独狭狮猎猪献环现琐电画畅疗疮痒痴盏盐监盖盘着矿砖础硕确碍礼祢祷禄离种秘积称稳穷窃窍竞笔笼筑签简类粮紧纠红纪约级纯纲纳纵纷纸纹线练组细织终绍经结绕绘给络绝统继续绪绳维绵综绿缓编缘缚缝缩网罗罚罢羡翘耸聪肃肠肤肿胀胁胆胜脉脏脑脚脱腊艰艺节芦苏苹茧药荐荣荡荧获莲菜萝蒙蓝薪虑虫虽蚀蚁蛮蜡衅补表衬袄裤规视览觉誉计订认讨让训议讯记讲许论讼设访证评识诉诊词译试诗诚话诞诱语误说请诸读课谁调谅谈谊谋谎谐谓谜谢谣谦谨谱谷贝贞负贡财责贤败账货质贩贪贫购贯贱贵贷贸费贺贼贾资赋赌赏赐赔赖赚赛赞赠赢赵趋跃践踪躯车轧轨转轮软轰载轻辅辆辈输辑辞辩边达迁迈运还这进远违连迟适选递遗邓邮邻郑酝酱释里鉴钉针钓钟钢钥钦钱铁铃铅银铜铺链销锁锅锋锐错锡键锦镇镜长门闪闭问闯闲间闷闹闻阀阁阅队阳阴阵阶际陆陈陕陨险随隐难雏雾霁静顶项顺须顾顿颁预领颇频颗题额颜风飘飞饥饭饮饰饱饼馆馋馒驱驳驴驶驻驾骂骄骆验骑骗骚鱼鲁鲜鸟鸡鸣鸭鸽鹅鹤鹰麦黄齐齿龄龙龟',
+    '內虛飛這個們來時會為後見觀說話難麼離開關門間頭發遠動經過還進邊點兩總無書東業叢嚴樂習鄉買亂爭於虧雲亞產親僅從侖倉儀眾優夥傳傷倫偉俠侶僥偵側儉債傾償儲兒兌黨蘭養獸岡冊寫軍農衝決況凍淨涼減鳳擊創劃則剛劍劇勸辦務動勵勁勢勳區醫華協單賣盧衛卻廳歷壓厭廁廂縣參雙變敘疊號嘆嚇嗎啟吶員響啞響喚囉嘯噴囑團園圍圖聖場壞塊堅壇墳墜壟壘墾聲殼處備復夠頭奪奮獎婦媽姍娛嬰孫學寧寶實寵審憲宮寬賓對尋導壽將爾塵嘗盡層屬歲豈崗島嶺峽嶄鞏幣帥師帳帶幫冪並廣莊慶庫應廟廢開異棄張彌彎彈強歸當錄彥徹徵徑憶懺態懷總戀惡惱懸驚懼慘懲慣憤願懾懶戲戰戶撲執擴掃揚擾撫拋搶護報擬擁擇掛擋掙揮損換搗據擲攬攙攝擺搖攤撐數斷無舊顯曬曉暈暫術機殺雜權條來楊傑極構槍櫃標欄樹樣橋夢檢樓歡歐殲殘毆毀畢氣氫匯漢汙溝沒滬淚澤潔灑淺測濟渾濃濤澇潤漲漸漁溫灣潰滿滾濫濱灘滅燈靈災爐點煉爍爛燭煩燒熱煥愛爺牽猶狀獨狹獅獵豬獻環現瑣電畫暢療瘡癢癡盞鹽監蓋盤著礦磚礎碩確礙禮禰禱祿離種祕積稱穩窮竊竅競筆籠築簽簡類糧緊糾紅紀約級純綱納縱紛紙紋線練組細織終紹經結繞繪給絡絕統繼續緒繩維綿綜綠緩編緣縛縫縮網羅罰罷羨翹聳聰肅腸膚腫脹脅膽勝脈臟腦腳脫臘艱藝節蘆蘇蘋繭藥薦榮蕩熒獲蓮菜蘿蒙藍薪慮蟲雖蝕蟻蠻蠟釁補表襯襖褲規視覽覺譽計訂認討讓訓議訊記講許論訟設訪證評識訴診詞譯試詩誠話誕誘語誤說請諸讀課誰調諒談誼謀謊諧謂謎謝謠謙謹譜谷貝貞負貢財責賢敗賬貨質販貪貧購貫賤貴貸貿費賀賊賈資賦賭賞賜賠賴賺賽讚贈贏趙趨躍踐蹤軀車軋軌轉輪軟轟載輕輔輛輩輸輯辭辯邊達遷邁運還這進遠違連遲適選遞遺鄧郵鄰鄭醞醬釋裡鑑釘針釣鐘鋼鑰欽錢鐵鈴鉛銀銅鋪鏈銷鎖鍋鋒銳錯錫鍵錦鎮鏡長門閃閉問闖閒間悶鬧聞閥閣閱隊陽陰陣階際陸陳陝隕險隨隱難雛霧霽靜頂項順須顧頓頒預領頗頻顆題額顏風飄飛飢飯飲飾飽餅館饞饅驅駁驢駛駐駕罵驕駱驗騎騙騷魚魯鮮鳥雞鳴鴨鴿鵝鶴鷹麥黃齊齒齡龍龜'))
+# 'Zhi' etc. kept explicit: 祢 is a legitimate Traditional hymn char and must stay.
+_S2T.update({'颂': '頌', '该': '該', '诵': '誦', '赎': '贖', '怜': '憐', '赦': '赦', '诺': '諾', '誓': '誓', '凯': '凱', '纪': '紀'})
+_S2T.pop('祢', None)
+
+
+def to_traditional(txt: str) -> str:
+    return ''.join(_S2T.get(c, c) for c in txt)
+
+
+_VOWEL_SPLITS = ('ue', 'ua', 'uo', 'io', 'ia', 'eo', 'ie')
+
+
+def split_latin_syllables(word: str) -> list[str]:
+    """Rough English syllabifier so e.g. 'Emmanuel' -> ['Em','ma','nu','el'] (one syllable per note)."""
+    w = word.strip("-'")
+    if not w:
+        return []
+    if '-' in w:
+        return [p for p in w.split('-') if p]
+    low = w.lower()
+    # Mark vowel groups, splitting common hiatus pairs (u-e, i-a ...)
+    vowels = 'aeiouy'
+    groups = []  # (start, end)
+    i = 0
+    while i < len(low):
+        if low[i] in vowels:
+            j = i
+            while j < len(low) and low[j] in vowels:
+                j += 1
+            k = i
+            while k < j:
+                if k + 2 <= j and low[k:k + 2] in _VOWEL_SPLITS:
+                    groups.append((k, k + 1))
+                    k += 1
+                else:
+                    groups.append((k, j))
+                    break
+            i = j
+        else:
+            i += 1
+    if len(groups) <= 1:
+        return [w]
+    cuts = []
+    for (s1, e1), (s2, _e2) in zip(groups, groups[1:]):
+        cons = s2 - e1
+        if cons <= 0:
+            cuts.append(e1)
+        elif cons == 1:
+            cuts.append(e1)
+        else:
+            cuts.append(e1 + cons // 2 if cons > 2 else e1 + 1)
+    out, prev = [], 0
+    for c in cuts:
+        out.append(w[prev:c])
+        prev = c
+    out.append(w[prev:])
+    return [o for o in out if o]
+
+
+def lyric_tokens(txt: str) -> list[str]:
+    """Split OCR text into lyric syllable tokens: each CJK char, plus Latin words split into syllables.
+    Multi-syllable Latin words are returned with '-' markers ('Em-', '-ma-', '-nu-', '-el') for <syllabic>."""
+    txt = to_traditional(txt)
+    tokens: list[str] = []
+    for m in re.finditer(r'[\u4e00-\u9fff]|[A-Za-z][A-Za-z\'-]*[A-Za-z]|[A-Za-z]', txt):
+        tok = m.group(0)
+        if len(tok) == 1 and '\u4e00' <= tok <= '\u9fff':
+            tokens.append(tok)
+            continue
+        syl = split_latin_syllables(tok)
+        if len(syl) == 1:
+            tokens.append(syl[0])
+        else:
+            for i, sy in enumerate(syl):
+                tokens.append(('-' if i > 0 else '') + sy + ('-' if i < len(syl) - 1 else ''))
+    return tokens
+
+
+def add_lyric_element(n_el: ET.Element, token: str) -> None:
+    """Attach <lyric> to a note; '-' prefix/suffix markers map to syllabic begin/middle/end."""
+    starts = token.startswith('-')
+    ends = token.endswith('-')
+    text = token.strip('-') or token
+    syllabic = 'middle' if starts and ends else 'end' if starts else 'begin' if ends else 'single'
+    lyr = ET.SubElement(n_el, 'lyric', number='1')
+    ET.SubElement(lyr, 'syllabic').text = syllabic
+    ET.SubElement(lyr, 'text').text = text
+
+
+def _measure_note_rows(m_el: ET.Element):
+    """Singable notes of a measure (skip rests, chord stacks, tie-stops): (note_el, duration, has_lyric)."""
+    rows = []
+    for n in m_el.findall('note'):
+        if n.find('rest') is not None or n.find('chord') is not None:
+            continue
+        if any(t.get('type') == 'stop' for t in n.findall('tie')):
+            continue
+        rows.append((n, float(n.findtext('duration') or '0'), n.find('lyric') is not None))
+    return rows
+
+
+def audit_and_repair_lyrics(parts: list[ET.Element], vocal_part_indices: list[int]) -> list[str]:
+    """Cross-check lyrics between vocal parts and repair/flag gaps. Returns warning strings.
+    - Same rhythm in two vocal parts and one lacks (some) lyrics -> copy syllables across.
+    - Notes still without lyrics next to lyric-bearing notes -> warn for manual review.
+    - Different lyric text for same rhythm across parts -> warn."""
+    warnings: list[str] = []
+    vp = [parts[i] for i in vocal_part_indices]
+    if not vp:
+        return warnings
+    meas = [p.findall('measure') for p in vp]
+    n_meas = min(len(m) for m in meas)
+    for mi in range(n_meas):
+        rows = [_measure_note_rows(m[mi]) for m in meas]
+        num = meas[0][mi].get('number', str(mi + 1))
+        for a in range(len(rows)):
+            for b in range(len(rows)):
+                if a == b or not rows[a] or len(rows[a]) != len(rows[b]):
+                    continue
+                if [d for _, d, _ in rows[a]] != [d for _, d, _ in rows[b]]:
+                    continue
+                if all(h for _, _, h in rows[a]) and not all(h for _, _, h in rows[b]):
+                    for (na, _, _), (nb, _, hb) in zip(rows[a], rows[b]):
+                        if hb:
+                            nb.remove(nb.find('lyric'))
+                        import copy
+                        nb.append(copy.deepcopy(na.find('lyric')))
+                    warnings.append(f'M{num}: 聲部{b + 1} 歌詞不完整，已依相同節奏的聲部{a + 1}補齊（請人工確認）')
+                    rows[b] = _measure_note_rows(meas[b][mi])
+        for pi, r in enumerate(rows):
+            have = [h for _, _, h in r]
+            if r and any(have) and not all(have):
+                warnings.append(f'M{num}: 聲部{pi + 1} 有 {have.count(False)}/{len(r)} 個音符缺歌詞')
+        texts = [[n.findtext('lyric/text') for n, _, _ in r] for r in rows]
+        for a in range(len(rows)):
+            for b in range(a + 1, len(rows)):
+                if len(rows[a]) == len(rows[b]) and rows[a] and texts[a] != texts[b] and all(texts[a]) and all(texts[b]):
+                    warnings.append(f'M{num}: 聲部{a + 1}/{b + 1} 節奏相同但歌詞不同 {texts[a]} vs {texts[b]}')
+    # Whole vocal measures with notes but no lyrics surrounded by lyric measures (likely missed OCR, e.g. English words)
+    for pi, ms in enumerate(meas):
+        has = [any(h for _, _, h in _measure_note_rows(m)) for m in ms]
+        has_notes = [bool(_measure_note_rows(m)) for m in ms]
+        for mi in range(1, len(ms) - 1):
+            if has_notes[mi] and not has[mi] and (has[mi - 1] or has[mi + 1]) and len(_measure_note_rows(ms[mi])) >= 2:
+                if not any(other[mi] for k, other in enumerate([[any(h for _, _, h in _measure_note_rows(m)) for m in mm] for mm in meas]) if k != pi):
+                    warnings.append(f'M{ms[mi].get("number", mi + 1)}: 聲部{pi + 1} 整小節無歌詞（可能是未辨識的英文/特殊字）')
+    return warnings
+
+
 def extract_staff_lyrics(
     ocr: RapidOCR,
     img: np.ndarray,
@@ -246,7 +403,7 @@ def extract_staff_lyrics(
     raw_items = []
     if res and res.txts:
         for box, txt, score in zip(res.boxes, res.txts, res.scores):
-            chars = [c for c in txt if '\u4e00' <= c <= '\u9fff']
+            chars = lyric_tokens(txt)
             if not chars:
                 continue
             min_score = 0.62 if len(chars) == 1 else 0.40
@@ -365,7 +522,7 @@ def extract_page_cjk_items(ocr: RapidOCR, img: np.ndarray) -> list[tuple[float, 
     if not res or not res.txts:
         return items
     for box, txt, score in zip(res.boxes, res.txts, res.scores):
-        chars = [c for c in txt if '\u4e00' <= c <= '\u9fff']
+        chars = lyric_tokens(txt)
         if not chars:
             continue
         min_score = 0.65 if len(chars) == 1 else 0.45
@@ -407,16 +564,42 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs):
             strip, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=(255, 255, 255)
         )
         res = ocr(strip_pad)
+        # Second pass on a 2x upscaled strip: small / thin suffixes (sus4, add9, flat signs) are often
+        # dropped or garbled at 1x. Items from this pass are merged in only where the 1x pass found nothing.
+        strip_2x = cv2.resize(strip_pad, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+        res2 = ocr(strip_2x)
         chords = []
         suspects = []
-        if res and res.txts:
+        if (res and res.txts) or (res2 and res2.txts):
             # Sort OCR boxes left-to-right and merge split fragments of a single complex chord (e.g. "G" + "/D", "D" + "sus4")
             raw_items = []
-            for box, txt, score in zip(res.boxes, res.txts, res.scores):
-                bx1 = float(min(pt[0] for pt in box) - 20 + pad_x1)
-                bx2 = float(max(pt[0] for pt in box) - 20 + pad_x1)
-                cy = float(sum(pt[1] for pt in box) / 4.0)
-                raw_items.append([bx1, bx2, cy, txt.strip(), float(score)])
+            if res and res.txts:
+                for box, txt, score in zip(res.boxes, res.txts, res.scores):
+                    bx1 = float(min(pt[0] for pt in box) - 20 + pad_x1)
+                    bx2 = float(max(pt[0] for pt in box) - 20 + pad_x1)
+                    cy = float(sum(pt[1] for pt in box) / 4.0)
+                    raw_items.append([bx1, bx2, cy, txt.strip(), float(score)])
+            if res2 and res2.txts:
+                for box, txt, score in zip(res2.boxes, res2.txts, res2.scores):
+                    bx1 = float(min(pt[0] for pt in box) / 2.0 - 20 + pad_x1)
+                    bx2 = float(max(pt[0] for pt in box) / 2.0 - 20 + pad_x1)
+                    cy = float(sum(pt[1] for pt in box) / 8.0)
+                    t2 = txt.strip()
+                    hit = None
+                    for it in raw_items:
+                        inter = max(0.0, min(bx2, it[1]) - max(bx1, it[0]))
+                        if inter / max(1.0, min(bx2 - bx1, it[1] - it[0])) >= 0.35 and abs(cy - it[2]) <= 0.5 * sh:
+                            hit = it
+                            break
+                    if hit is None:
+                        raw_items.append([bx1, bx2, cy, t2, float(score)])
+                    else:
+                        # Prefer whichever reading is a valid chord (and longer / more specific); else higher score
+                        v1, v2 = bool(parse_chord_match(hit[3])), bool(parse_chord_match(t2))
+                        better = (v2 and not v1) or (v1 == v2 and v2 and len(t2) > len(hit[3]) and t2.startswith(hit[3])) \
+                            or (v1 == v2 and not v2 and float(score) > hit[4])
+                        if better:
+                            hit[0], hit[1], hit[3], hit[4] = min(hit[0], bx1), max(hit[1], bx2), t2, float(score)
             raw_items.sort(key=lambda it: it[0])
 
             merged_items = []
@@ -480,9 +663,17 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs):
 
                     cx = bx1_f + ((tm.start() + tm.end()) / (2.0 * raw_len)) * span_w
                     m = parse_chord_match(cleaned)
-                    if m and score >= 0.72:
+                    repaired = None
+                    if not m:
+                        # Deterministic OCR repairs (A6sus4 -> Absus4, su54 -> sus4, ...). Still surfaced for review if low confidence.
+                        reps = repair_chord_ocr(cleaned)
+                        if reps:
+                            repaired = parse_chord_match(reps[0])
+                    if repaired is not None and score >= 0.72:
+                        chords.append((float(cx), repaired))
+                    elif m and score >= 0.72:
                         chords.append((float(cx), m))
-                    elif (m and score < 0.72) or (not m and AMBIGUOUS_TOKEN_RE.match(cleaned)):
+                    elif (m and score < 0.72) or (not m and (repaired is not None or AMBIGUOUS_TOKEN_RE.match(cleaned))):
                         cands = suggest_chord_candidates(cleaned, m)
                         if cands:
                             snip_url = crop_to_data_url(
@@ -648,16 +839,12 @@ def inject_lyrics_for_measure(
 
         for j, i in enumerate(chosen):
             n_el = melody_notes[i][0]
-            lyr = ET.SubElement(n_el, 'lyric', number='1')
-            ET.SubElement(lyr, 'syllabic').text = 'single'
-            ET.SubElement(lyr, 'text').text = items[j][1]
+            add_lyric_element(n_el, items[j][1])
         return k_cnt
 
     count = 0
     for (n_el, _, _), (_, ch) in zip(melody_notes, items):
-        lyr = ET.SubElement(n_el, 'lyric', number='1')
-        ET.SubElement(lyr, 'syllabic').text = 'single'
-        ET.SubElement(lyr, 'text').text = ch
+        add_lyric_element(n_el, ch)
         count += 1
     return count
 
@@ -830,6 +1017,9 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
                 staff_offset += stave_counts[p_idx]
 
     print(f'[OMR] 歌詞偵測：{total_ocr_chars} 字，寫入譜面：{total_injected_lyrics} 個音符')
+    lyric_warnings = audit_and_repair_lyrics(parts, vocal_part_indices)
+    for w in lyric_warnings:
+        print(f'[OMR][歌詞檢查] {w}')
 
     clarifications = []
     empty_chord_measures = []

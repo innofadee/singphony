@@ -637,14 +637,27 @@ class SingphonyApp {
     this.el.transposeSlider.value = String(t);
 
     if (this.score) {
-      const baseRoot = keyFifthsToRootPc(this.score.keyFifths, this.score.keyMode);
-      const rootName = pcToName(baseRoot + t, this.score.keyFifths < 0);
-      const scaleText = this.score.keyMode === 'minor' ? `${rootName}小調` : `${rootName}大調`;
-      this.el.guideKey.textContent = `(${scaleText})`;
+      this.updateGuideKey(this.lastKeyMeasureIdx || 0);
       this.renderKaraokeStrip();
       this.renderMeasureGrid();
       this.engine.emitProgress(this.engine.getCurrentBeat());
     }
+  }
+
+  keyAtMeasure(idx) {
+    const m = this.score?.measures?.[idx];
+    return {
+      fifths: m?.keyFifths ?? this.score.keyFifths,
+      mode: m?.keyMode ?? this.score.keyMode,
+    };
+  }
+
+  updateGuideKey(idx) {
+    if (!this.score) return;
+    this.lastKeyMeasureIdx = idx;
+    const { fifths, mode } = this.keyAtMeasure(idx);
+    const rootName = pcToName(keyFifthsToRootPc(fifths, mode) + this.engine.transpose, fifths < 0);
+    this.el.guideKey.textContent = `(${rootName}${mode === 'minor' ? '小調' : '大調'})`;
   }
 
   setLoopEnabled(enabled) {
@@ -835,10 +848,10 @@ class SingphonyApp {
 
   renderMeasureGrid() {
     if (!this.score) return;
-    const preferFlat = this.score.keyFifths < 0;
     const frag = document.createDocumentFragment();
 
     this.score.measures.forEach((m, idx) => {
+      const preferFlat = (m.keyFifths ?? this.score.keyFifths) < 0;
       const cell = document.createElement('button');
       cell.type = 'button';
       cell.className = 'measure-cell';
@@ -1220,7 +1233,8 @@ class SingphonyApp {
   formatGuideNote(noteObj, transpose) {
     if (!noteObj) return { note: '—', solfege: '' };
     const actualMidi = noteObj.midi + transpose;
-    const tonicPc = (keyFifthsToRootPc(this.score.keyFifths, this.score.keyMode) + transpose + 120) % 12;
+    const k = this.keyAtMeasure(noteObj.measureIndex ?? 0);
+    const tonicPc = (keyFifthsToRootPc(k.fifths, k.mode) + transpose + 120) % 12;
     const deg = ((actualMidi % 12) - tonicPc + 12) % 12;
     return { note: formatMidiNote(actualMidi), solfege: SOLFEGE_MOVABLE[deg] };
   }
@@ -1474,7 +1488,8 @@ class SingphonyApp {
       dot.classList.toggle('active', idx + 1 === beatInMeasure);
     });
 
-    const preferFlat = this.score.keyFifths < 0;
+    const preferFlat = (measure.keyFifths ?? this.score.keyFifths) < 0;
+    this.updateGuideKey(measure.index);
     const t = this.engine.transpose;
     this.el.guideChord.textContent = formatTransposedChord(activeChord || measure.chord, t, preferFlat);
 

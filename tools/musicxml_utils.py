@@ -256,3 +256,68 @@ def git_publish_library(root_dir: Path, commit_message: str) -> bool:
     subprocess.run(['git', '-C', str(root_dir), 'pull', '--rebase', 'origin', 'main'], check=False)
     subprocess.run(['git', '-C', str(root_dir), 'push', 'origin', 'main'], check=True)
     return True
+
+
+# Characters OCR commonly returns instead of the flat sign ('b') right after a chord root letter.
+_FLAT_CONFUSIONS = '6β♭ЬhH8Bl1|5'
+# Suffix typos -> canonical suffix (matched case-insensitively on the whole quality string).
+_SUFFIX_FIXES = [
+    (r's[uüv][s5$]+[4aAqQ]?', 'sus4'),       # su54 / sus4 / susA / sU54 / sus
+    (r'[s5$]u[s5$][4aAqQ]', 'sus4'),
+    (r's[uv]s[24]', None),                    # keep sus2/sus4 as typed
+    (r'add[9qQg]', 'add9'),
+    (r'ad[dc]2', 'add2'),
+    (r'ma[jy]7', 'maj7'),
+    (r'm7[b6]5', 'm7b5'),
+]
+
+
+def repair_chord_ocr(raw: str) -> list[str]:
+    """Return valid canonical chord strings recovered from a garbled OCR token (best first).
+
+    Handles: flat sign read as 6/8/B/h/..., uppercase 'SUS4', 'su54'/'susA', 'addq', slash '1'/'l'/'|',
+    fullwidth chars, stray punctuation. Never returns strings that fail CHORD_RE.
+    """
+    txt = (raw or '').strip()
+    if not txt:
+        return []
+    txt = txt.replace('♭', 'b').replace('♯', '#').replace('／', '/').replace('（', '(').replace('）', ')')
+    txt = re.sub(r'[\s_.,;:`\'’]+', '', txt)
+    out: list[str] = []
+
+    def push(c: str) -> None:
+        n = normalize_chord_text(c)
+        if n and CHORD_RE.match(n) and n not in out:
+            out.append(n)
+
+    push(txt)
+    if out:
+        return out
+    # Slash confusion: split on 1/l/I/| between a chord and a root note (G1D -> G/D)
+    slash_variants = {txt}
+    m = re.match(r'^(.*?[A-Ga-g][#b]?.*?)[1lI|]([A-Ga-g][#b]?)$', txt)
+    if m:
+        slash_variants.add(f'{m.group(1)}/{m.group(2)}')
+    for v in list(slash_variants):
+        if '/' in v:
+            head, _, tail = v.partition('/')
+        else:
+            head, tail = v, ''
+        if not head or head[0].upper() not in 'ABCDEFG':
+            continue
+        root_letter = head[0].upper()
+        rest = head[1:]
+        accidental_opts = ['']
+        if rest and rest[0] in _FLAT_CONFUSIONS + 'b#':
+            accidental_opts = ['b' if rest[0] in _FLAT_CONFUSIONS + 'b' else '#', '']
+        for acc in accidental_opts:
+            qual = rest[1:] if (acc and rest and rest[0] in _FLAT_CONFUSIONS + 'b#') else rest
+            q = qual
+            for pat, repl in _SUFFIX_FIXES:
+                q2 = re.sub(rf'(?i)^{pat}$', repl, q) if repl else q
+                if q2 != q:
+                    q = q2
+                    break
+            for tail_fix in ([tail] if not tail else [tail, tail.replace('6', 'b').replace('8', 'B')]):
+                push(f'{root_letter}{acc}{q}' + (f'/{tail_fix}' if tail_fix else ''))
+    return out
