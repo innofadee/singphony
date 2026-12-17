@@ -456,7 +456,7 @@ class SingphonyApp {
       let chosenName = '';
       this.score.parts.forEach((p) => {
         const isTarget = p.id === partId;
-        p.volume = isTarget ? 1.0 : 0.28;
+        p.volume = isTarget ? 1.0 : p.role === 'piano' ? 0.1 : 0.03;
         p.muted = false;
         p.solo = false;
         if (isTarget) chosenName = p.name.replace(/\s*\([^)]*\)/g, '').trim();
