@@ -1,4 +1,4 @@
-const CACHE_NAME = 'singphony-cache-v16';
+const CACHE_NAME = 'singphony-cache-v17';
 const ASSETS = [
   './',
   './index.html',
@@ -13,7 +13,17 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        ASSETS.map((url) =>
+          fetch(new Request(url, { cache: 'no-cache' }))
+            .then((res) => {
+              if (res && res.ok) return cache.put(url, res);
+            })
+            .catch(() => cache.add(url).catch(() => {}))
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -32,8 +42,9 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  if (url.pathname.includes('/api/')) return;
+  if (url.origin !== self.location.origin || url.pathname.includes('/api/')) return;
 
+  // Network-first for library scores (ignore ?t=... cache-buster when falling back offline)
   if (url.pathname.includes('/library/')) {
     event.respondWith(
       fetch(event.request)
@@ -44,21 +55,21 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(event.request))
+        .catch(() => caches.match(event.request, { ignoreSearch: true }))
     );
     return;
   }
 
+  // Network-first for app shell (HTML/CSS/JS) so pushes reach installed PWAs promptly
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request).then((res) => {
+    fetch(new Request(event.request, { cache: 'no-cache' }))
+      .then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         }
         return res;
-      });
-    })
+      })
+      .catch(() => caches.match(event.request, { ignoreSearch: true }))
   );
 });

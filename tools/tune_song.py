@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Lightweight localhost (127.0.0.1) MusicXML score tuner & lyric aligner for Singphony.
-Allows editing song title, BPM, part names, batch-aligning lyrics, and tweaking notes/chords,
-then saving back to library/ and optionally pushing to GitHub.
+Desktop-friendly localhost (127.0.0.1) MusicXML score tuner & lyric aligner for Singphony.
+Features Web Audio measure/note audition, semitone steppers, smart SATB labels,
+melisma-aware lyric shifting (push right / pull left), and library management.
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ from musicxml_utils import (  # noqa: E402
 )
 
 PITCH_RE = re.compile(r'^([A-G])([#b]?)(\d)$')
+STEP_TO_SEMITONE = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
 
 HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="zh-Hant">
@@ -65,16 +66,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       background: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
-      padding: 18px 14px 86px;
+      padding: 18px 16px 86px;
     }
     .wrap {
-      max-width: 960px;
+      max-width: 1120px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
       gap: 14px;
     }
-    h1 { margin: 0; font-size: 1.2rem; }
+    h1 { margin: 0; font-size: 1.24rem; }
     h2 { margin: 0; font-size: 0.98rem; }
     .sub { font-size: 0.82rem; color: var(--muted); }
     .card {
@@ -109,22 +110,43 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       font-size: 0.9rem;
       font-weight: 600;
     }
-    textarea { width: 100%; min-height: 76px; font-weight: 500; resize: vertical; }
+    textarea { width: 100%; min-height: 70px; font-weight: 500; resize: vertical; }
     .parts-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
       gap: 8px;
+    }
+    .part-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .tab-btn {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+      border-color: transparent;
+      color: #fff;
     }
     .btn {
       border: 1px solid var(--border);
       background: var(--surface-2);
       color: var(--text);
       border-radius: 10px;
-      padding: 8px 14px;
-      font-size: 0.88rem;
+      padding: 7px 13px;
+      font-size: 0.86rem;
       font-weight: 700;
       cursor: pointer;
     }
+    .btn:hover { border-color: rgba(255,255,255,0.24); }
     .btn-primary {
       background: linear-gradient(135deg, #3b82f6, #8b5cf6);
       border-color: transparent;
@@ -136,6 +158,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       color: #fff;
     }
     .btn-ghost { background: transparent; color: var(--muted); }
+    .btn-sm { padding: 4px 9px; font-size: 0.78rem; border-radius: 8px; }
     .measures-list {
       display: flex;
       flex-direction: column;
@@ -150,6 +173,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       flex-direction: column;
       gap: 8px;
     }
+    .m-card.is-all-rest { opacity: 0.65; }
     .m-head {
       display: flex;
       flex-wrap: wrap;
@@ -158,7 +182,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       gap: 8px;
     }
     .m-badge {
-      font-size: 0.82rem;
+      font-size: 0.86rem;
       font-weight: 800;
       color: var(--blue);
     }
@@ -166,7 +190,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      font-size: 0.78rem;
+      font-size: 0.8rem;
       color: var(--violet);
       font-weight: 700;
     }
@@ -174,35 +198,68 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     .notes-strip {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 7px;
     }
     .note-cell {
       background: rgba(255, 255, 255, 0.03);
       border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 5px;
+      border-radius: 10px;
+      padding: 6px;
       display: flex;
       flex-direction: column;
       gap: 4px;
-      width: 72px;
+      width: 92px;
       align-items: center;
     }
-    .note-cell.is-tie { border-color: rgba(251, 191, 36, 0.35); }
+    .note-cell.is-tie { border-color: rgba(251, 191, 36, 0.4); }
+    .note-cell.is-paste-anchor {
+      border-color: var(--green);
+      box-shadow: 0 0 0 1px var(--green);
+    }
+    .note-cell.is-playing {
+      border-color: var(--blue);
+      background: rgba(96, 165, 250, 0.18);
+    }
+    .step-mini-row {
+      display: flex;
+      width: 100%;
+      justify-content: space-between;
+      gap: 3px;
+    }
+    .mini-act {
+      flex: 1;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 2px 0;
+      font-size: 0.72rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mini-act:hover { background: rgba(255, 255, 255, 0.12); }
+    .solfege-tag {
+      font-size: 0.74rem;
+      font-weight: 800;
+      color: var(--blue);
+      cursor: pointer;
+      user-select: none;
+    }
     .note-cell input.pitch-in {
       width: 100%;
       text-align: center;
-      padding: 4px;
+      padding: 3px 4px;
       font-size: 0.82rem;
-      color: var(--blue);
+      color: var(--text);
     }
     .note-cell input.lyric-in {
       width: 100%;
       text-align: center;
       padding: 4px;
-      font-size: 0.86rem;
+      font-size: 0.9rem;
       color: var(--amber);
     }
-    .note-cell .tie-tag { font-size: 0.65rem; color: var(--muted); }
+    .tie-tag { font-size: 0.65rem; color: var(--amber); opacity: 0.85; }
     .sticky-bar {
       position: fixed;
       left: 0;
@@ -228,7 +285,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <div class="row" style="justify-content: space-between;">
       <div>
         <h1>Singphony 樂譜微調與填詞工具</h1>
-        <div class="sub">修改歌名、BPM、聲部名稱、批量填詞或微調單小節音高與和弦</div>
+        <div class="sub">點擊音高可即時試聽・每小節可播伴奏核對・按 ⇤ / ⇥ 一鍵推拉整段歌詞</div>
       </div>
       <div class="row">
         <select id="songSelect"></select>
@@ -241,7 +298,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <div class="card">
       <h2>基本資訊與聲部名稱</h2>
       <div class="row">
-        <label class="field" style="flex: 1; min-width: 200px;">
+        <label class="field" style="flex: 1; min-width: 220px;">
           <span>歌曲名稱</span>
           <input id="titleInput" type="text" />
         </label>
@@ -254,12 +311,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
 
     <div class="card">
-      <h2>快速批量貼上歌詞（自動對齊音符）</h2>
+      <div class="row" style="justify-content: space-between;">
+        <h2>快速批量貼上歌詞（支援從指定音符開始）</h2>
+        <span id="pasteAnchorBadge" class="sub" style="color: var(--green);">目前起始點：第 1 小節 第 1 個有效音</span>
+      </div>
       <div class="row">
-        <label class="field">
-          <span>目標聲部</span>
-          <select id="partSelect"></select>
-        </label>
         <label class="field" style="width: 110px;">
           <span>起始小節</span>
           <input id="lyricStartMeasure" type="number" min="1" value="1" />
@@ -268,25 +324,44 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           <input id="skipTiesCheck" type="checkbox" checked />
           跳過延音線後段 (tie stop)
         </label>
-        <button id="clearLyricsBtn" class="btn btn-ghost" type="button">清空此聲部歌詞</button>
+        <button id="resetPasteAnchorBtn" class="btn btn-ghost btn-sm" type="button">重設為該小節第 1 音</button>
+        <button id="clearLyricsBtn" class="btn btn-ghost btn-sm" type="button">清空此聲部歌詞</button>
       </div>
-      <textarea id="lyricPasteArea" placeholder="在此貼上歌詞文字（會自動略過空白與標點，按字填入所選聲部的有效音符）"></textarea>
+      <textarea id="lyricPasteArea" placeholder="在此貼上歌詞（自動略過空白與標點）。提示：在下方任一音符卡片點「貼」可從該音符精準接續填入！"></textarea>
       <div class="row" style="justify-content: space-between;">
         <span id="lyricStats" class="sub"></span>
-        <button id="applyLyricsBtn" class="btn btn-primary" type="button">填入下方音符</button>
+        <button id="applyLyricsBtn" class="btn btn-primary" type="button">填入歌詞</button>
       </div>
     </div>
 
     <div class="card">
       <div class="row" style="justify-content: space-between;">
-        <h2>逐小節音符 / 歌詞 / 和弦微調</h2>
+        <div id="partTabs" class="part-tabs"></div>
         <div class="row">
-          <label class="row" style="font-size: 0.8rem; color: var(--muted);">
-            顯示區間
-            <select id="pageSelect"></select>
+          <label class="row" style="font-size: 0.82rem; color: var(--muted); cursor: pointer;">
+            <input id="onlyActiveCheck" type="checkbox" checked />
+            僅顯示有音符小節
+          </label>
+          <label class="row" style="font-size: 0.82rem; color: var(--muted); cursor: pointer;">
+            <input id="auditionAllPartsCheck" type="checkbox" checked />
+            試聽小節時合奏全部聲部
           </label>
         </div>
       </div>
+
+      <div class="row" style="justify-content: space-between;">
+        <div class="row">
+          <button id="prevPageBtn" class="btn btn-sm" type="button">◀ 上一頁</button>
+          <select id="pageSelect"></select>
+          <button id="nextPageBtn" class="btn btn-sm" type="button">下一頁 ▶</button>
+        </div>
+        <div class="row">
+          <input id="jumpMeasureInput" type="number" min="1" placeholder="跳至小節" style="width: 105px;" />
+          <button id="jumpMeasureBtn" class="btn btn-sm" type="button">跳轉</button>
+          <button id="stopAudioBtn" class="btn btn-sm btn-ghost" type="button">⏹ 停止試聽</button>
+        </div>
+      </div>
+
       <div id="measuresList" class="measures-list"></div>
     </div>
   </div>
@@ -300,27 +375,109 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
   <script>
     const BOOT = __BOOT_JSON__;
+    const SHARP_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+    const FLAT_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+    const SOLFEGE = ['Do', 'Di', 'Re', 'Me', 'Mi', 'Fa', 'Fi', 'Sol', 'Le', 'La', 'Te', 'Ti'];
+    const STEP_SEMITONE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+
     let currentSong = null;
     let activePartId = null;
-    let pageOffset = 0;
-    const PAGE_SIZE = 16;
+    let pageIdx = 0;
+    const PAGE_SIZE = 12;
+    let pasteAnchor = { measureIdx: 0, noteIdx: -1 }; // noteIdx -1 means first valid note in measureIdx
+
+    let audioCtx = null;
+    let stopTimerIds = [];
+    let playingHighlightEl = null;
 
     const songSelect = document.getElementById('songSelect');
     const titleInput = document.getElementById('titleInput');
     const bpmInput = document.getElementById('bpmInput');
     const partsGrid = document.getElementById('partsGrid');
-    const partSelect = document.getElementById('partSelect');
+    const partTabs = document.getElementById('partTabs');
+    const onlyActiveCheck = document.getElementById('onlyActiveCheck');
+    const auditionAllPartsCheck = document.getElementById('auditionAllPartsCheck');
     const lyricStartMeasure = document.getElementById('lyricStartMeasure');
     const skipTiesCheck = document.getElementById('skipTiesCheck');
+    const pasteAnchorBadge = document.getElementById('pasteAnchorBadge');
     const lyricPasteArea = document.getElementById('lyricPasteArea');
     const lyricStats = document.getElementById('lyricStats');
     const pageSelect = document.getElementById('pageSelect');
+    const jumpMeasureInput = document.getElementById('jumpMeasureInput');
     const measuresList = document.getElementById('measuresList');
     const statusMsg = document.getElementById('statusMsg');
 
     function setStatus(msg, isErr = false) {
       statusMsg.textContent = msg;
       statusMsg.className = isErr ? 'status err' : 'status';
+    }
+
+    function ensureAudio() {
+      if (!audioCtx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new Ctx();
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
+
+    function stopAudition() {
+      stopTimerIds.forEach((id) => clearTimeout(id));
+      stopTimerIds = [];
+      if (playingHighlightEl) {
+        playingHighlightEl.classList.remove('is-playing');
+        playingHighlightEl = null;
+      }
+    }
+
+    function playSingleTone(midi, delaySec = 0, durSec = 0.35, gainLevel = 0.22) {
+      if (midi == null || midi < 24 || midi > 108) return;
+      ensureAudio();
+      const t = audioCtx.currentTime + Math.max(0.01, delaySec);
+      const freq = 440 * Math.pow(2, (midi - 69) / 12);
+      const osc = audioCtx.createOscillator();
+      const env = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(gainLevel, t + 0.012);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + Math.max(0.08, durSec));
+      osc.connect(env);
+      env.connect(audioCtx.destination);
+      osc.start(t);
+      osc.stop(t + Math.max(0.1, durSec + 0.04));
+    }
+
+    function pitchLabelToMidi(label) {
+      const m = /^([A-G])([#b]?)(\\d)$/.exec((label || '').trim());
+      if (!m) return null;
+      const alt = m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0;
+      return (parseInt(m[3], 10) + 1) * 12 + STEP_SEMITONE[m[1]] + alt;
+    }
+
+    function midiToLabel(midi, preferFlat = false) {
+      const names = preferFlat ? FLAT_NAMES : SHARP_NAMES;
+      const pc = ((midi % 12) + 12) % 12;
+      const oct = Math.floor(midi / 12) - 1;
+      return names[pc] + oct;
+    }
+
+    function midiToSolfege(midi) {
+      if (midi == null || !currentSong) return '休';
+      const fifths = currentSong.keyFifths || 0;
+      const tonicPc = ((fifths * 7) % 12 + 12) % 12;
+      const deg = ((midi % 12) - tonicPc + 12) % 12;
+      return SOLFEGE[deg];
+    }
+
+    function getActivePart() {
+      return currentSong?.parts.find((p) => p.id === activePartId) || currentSong?.parts[0];
+    }
+
+    function getFilteredMeasures() {
+      const part = getActivePart();
+      if (!part) return [];
+      if (!onlyActiveCheck.checked) return part.measures;
+      return part.measures.filter((m) => m.notes.some((n) => !n.isRest));
     }
 
     function initSongPicker(selectedFile = BOOT.initialFile) {
@@ -334,6 +491,470 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       });
     }
     songSelect.addEventListener('change', () => loadSong(songSelect.value));
+
+    async function loadSong(file) {
+      stopAudition();
+      setStatus('讀取中...');
+      const res = await fetch('/api/song?file=' + encodeURIComponent(file));
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus(data.error || '讀取失敗', true);
+        return;
+      }
+      currentSong = data;
+      // Auto-select first vocal part that actually has notes
+      const firstSinging = currentSong.parts.find((p) => p.measures.some((m) => m.notes.some((n) => !n.isRest)));
+      activePartId = (firstSinging || currentSong.parts[0])?.id || null;
+      pageIdx = 0;
+      setDefaultAnchorForPart();
+      renderAll();
+      setStatus('已載入：' + currentSong.title);
+    }
+
+    function setDefaultAnchorForPart() {
+      const part = getActivePart();
+      if (!part) {
+        pasteAnchor = { measureIdx: 0, noteIdx: -1 };
+        return;
+      }
+      const firstM = part.measures.find((m) => m.notes.some((n) => !n.isRest));
+      pasteAnchor = { measureIdx: firstM ? firstM.index : 0, noteIdx: -1 };
+      lyricStartMeasure.value = String(pasteAnchor.measureIdx + 1);
+      updatePasteAnchorBadge();
+    }
+
+    function updatePasteAnchorBadge() {
+      const part = getActivePart();
+      const mNum = part?.measures[pasteAnchor.measureIdx]?.number || String(pasteAnchor.measureIdx + 1);
+      if (pasteAnchor.noteIdx >= 0) {
+        pasteAnchorBadge.textContent = `貼詞起始：第 ${mNum} 小節（指定音符）`;
+      } else {
+        pasteAnchorBadge.textContent = `貼詞起始：第 ${mNum} 小節 第 1 個有效音`;
+      }
+    }
+
+    function renderAll() {
+      titleInput.value = currentSong.title;
+      bpmInput.value = String(currentSong.bpm);
+      renderPartsUI();
+      renderPageControls();
+      renderMeasures();
+      updateLyricStats();
+    }
+
+    function renderPartsUI() {
+      partsGrid.innerHTML = '';
+      partTabs.innerHTML = '';
+      currentSong.parts.forEach((p) => {
+        const lbl = document.createElement('label');
+        lbl.className = 'field';
+        const span = document.createElement('span');
+        span.textContent = `聲部 ${p.id}`;
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.value = p.name;
+        inp.addEventListener('input', () => {
+          p.name = inp.value;
+          const tb = partTabs.querySelector(`[data-part="${p.id}"]`);
+          if (tb) tb.textContent = `${p.name || p.id} (${p.singingMeasures}小節)`;
+        });
+        lbl.append(span, inp);
+        partsGrid.appendChild(lbl);
+
+        const tab = document.createElement('button');
+        tab.type = 'button';
+        tab.dataset.part = p.id;
+        tab.className = `tab-btn${p.id === activePartId ? ' active' : ''}`;
+        tab.textContent = `${p.name || p.id} (${p.singingMeasures}小節)`;
+        tab.addEventListener('click', () => {
+          stopAudition();
+          activePartId = p.id;
+          pageIdx = 0;
+          setDefaultAnchorForPart();
+          renderAll();
+        });
+        partTabs.appendChild(tab);
+      });
+    }
+
+    function renderPageControls() {
+      const list = getFilteredMeasures();
+      const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+      if (pageIdx >= totalPages) pageIdx = totalPages - 1;
+      pageSelect.innerHTML = '';
+      for (let i = 0; i < totalPages; i++) {
+        const slice = list.slice(i * PAGE_SIZE, (i + 1) * PAGE_SIZE);
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = slice.length ? `M${slice[0].number} – M${slice[slice.length - 1].number}` : `第 ${i + 1} 頁`;
+        if (i === pageIdx) opt.selected = true;
+        pageSelect.appendChild(opt);
+      }
+      const part = getActivePart();
+      const maxM = part ? part.measures.length : 1;
+      lyricStartMeasure.max = String(Math.max(1, maxM));
+      jumpMeasureInput.max = String(Math.max(1, maxM));
+    }
+
+    function getNoteStreamFrom(part, startMeasureIdx, startNoteIdx, skipTies) {
+      const stream = [];
+      let started = startNoteIdx < 0;
+      for (let i = startMeasureIdx; i < part.measures.length; i++) {
+        for (const n of part.measures[i].notes) {
+          if (!started) {
+            if (i === startMeasureIdx && n.index === startNoteIdx) started = true;
+            else continue;
+          }
+          if (!n.isRest && (!skipTies || !n.isTieStop)) {
+            stream.push(n);
+          }
+        }
+      }
+      return stream;
+    }
+
+    function shiftLyrics(fromMeasureIdx, fromNoteIdx, dir) {
+      const part = getActivePart();
+      if (!part) return;
+      const stream = getNoteStreamFrom(part, fromMeasureIdx, fromNoteIdx, skipTiesCheck.checked);
+      if (stream.length === 0) return;
+
+      if (dir > 0) {
+        for (let i = stream.length - 1; i >= 1; i--) {
+          if (stream[i].lyric !== stream[i - 1].lyric) {
+            stream[i].lyric = stream[i - 1].lyric;
+            stream[i].dirty = true;
+          }
+        }
+        stream[0].lyric = '';
+        stream[0].dirty = true;
+        setStatus('已將歌詞從該音符起往後移 1 格（留白當作延音）');
+      } else {
+        for (let i = 0; i < stream.length - 1; i++) {
+          if (stream[i].lyric !== stream[i + 1].lyric) {
+            stream[i].lyric = stream[i + 1].lyric;
+            stream[i].dirty = true;
+          }
+        }
+        stream[stream.length - 1].lyric = '';
+        stream[stream.length - 1].dirty = true;
+        setStatus('已將後方歌詞往前拉 1 格');
+      }
+      renderMeasures();
+    }
+
+    function auditionMeasure(measureIndex, cardEl) {
+      stopAudition();
+      ensureAudio();
+      const bpm = parseInt(bpmInput.value, 10) || currentSong.bpm || 72;
+      const secPerBeat = 60 / bpm;
+      const partsToPlay = auditionAllPartsCheck.checked ? currentSong.parts : [getActivePart()];
+      let maxDurSec = 0.5;
+
+      partsToPlay.forEach((p) => {
+        if (!p) return;
+        const m = p.measures[measureIndex];
+        if (!m) return;
+        const isFocus = p.id === activePartId;
+        const vol = isFocus ? 0.25 : 0.08;
+        m.notes.forEach((n) => {
+          const dSec = Math.max(0.12, (n.durationBeats || 1) * secPerBeat * 0.92);
+          const offSec = (n.offsetBeats || 0) * secPerBeat;
+          maxDurSec = Math.max(maxDurSec, offSec + dSec);
+          if (!n.isRest && n.midi != null) {
+            playSingleTone(n.midi, offSec, dSec, vol);
+          }
+        });
+      });
+
+      // Highlight note cards in sequence for the active part
+      const focusPart = getActivePart();
+      const focusM = focusPart?.measures[measureIndex];
+      if (focusM && cardEl) {
+        const noteEls = cardEl.querySelectorAll('.note-cell');
+        focusM.notes.forEach((n, idx) => {
+          const offMs = (n.offsetBeats || 0) * secPerBeat * 1000;
+          const id = setTimeout(() => {
+            if (playingHighlightEl) playingHighlightEl.classList.remove('is-playing');
+            playingHighlightEl = noteEls[idx] || null;
+            if (playingHighlightEl) playingHighlightEl.classList.add('is-playing');
+          }, offMs);
+          stopTimerIds.push(id);
+        });
+        const endId = setTimeout(() => stopAudition(), (maxDurSec + 0.15) * 1000);
+        stopTimerIds.push(endId);
+      }
+    }
+
+    function renderMeasures() {
+      measuresList.innerHTML = '';
+      const list = getFilteredMeasures();
+      if (list.length === 0) {
+        const msg = document.createElement('div');
+        msg.className = 'sub';
+        msg.textContent = '此篩選下無小節可顯示（可取消勾選「僅顯示有音符小節」檢視全部）。';
+        measuresList.appendChild(msg);
+        return;
+      }
+
+      const slice = list.slice(pageIdx * PAGE_SIZE, (pageIdx + 1) * PAGE_SIZE);
+      const preferFlat = (currentSong.keyFifths || 0) < 0;
+
+      slice.forEach((m) => {
+        const card = document.createElement('div');
+        const allRest = !m.notes.some((n) => !n.isRest);
+        card.className = 'm-card' + (allRest ? ' is-all-rest' : '');
+
+        const head = document.createElement('div');
+        head.className = 'm-head';
+
+        const leftHead = document.createElement('div');
+        leftHead.className = 'row';
+        const badge = document.createElement('span');
+        badge.className = 'm-badge';
+        badge.textContent = `第 ${m.number} 小節`;
+
+        const playM = document.createElement('button');
+        playM.type = 'button';
+        playM.className = 'btn btn-sm';
+        playM.textContent = '▶ 試聽本小節';
+        playM.addEventListener('click', () => auditionMeasure(m.index, card));
+        leftHead.append(badge, playM);
+
+        const chordWrap = document.createElement('label');
+        chordWrap.className = 'chord-inline';
+        chordWrap.textContent = '和弦 ';
+        const chordIn = document.createElement('input');
+        chordIn.type = 'text';
+        chordIn.placeholder = '例如 G';
+        chordIn.value = currentSong.measureChords[m.index] || '';
+        chordIn.addEventListener('input', () => {
+          currentSong.measureChords[m.index] = chordIn.value.trim();
+        });
+        chordWrap.appendChild(chordIn);
+        head.append(leftHead, chordWrap);
+        card.appendChild(head);
+
+        const strip = document.createElement('div');
+        strip.className = 'notes-strip';
+        m.notes.forEach((n) => {
+          const isAnchor = pasteAnchor.measureIdx === m.index && pasteAnchor.noteIdx === n.index;
+          const cell = document.createElement('div');
+          cell.className = 'note-cell' + (n.isTieStop ? ' is-tie' : '') + (isAnchor ? ' is-paste-anchor' : '');
+
+          const stepRow = document.createElement('div');
+          stepRow.className = 'step-mini-row';
+          const upBtn = document.createElement('button');
+          upBtn.type = 'button';
+          upBtn.className = 'mini-act';
+          upBtn.textContent = '▲';
+          upBtn.title = '升高半音 (+1)';
+
+          const dnBtn = document.createElement('button');
+          dnBtn.type = 'button';
+          dnBtn.className = 'mini-act';
+          dnBtn.textContent = '▼';
+          dnBtn.title = '降低半音 (-1)';
+
+          const restBtn = document.createElement('button');
+          restBtn.type = 'button';
+          restBtn.className = 'mini-act';
+          restBtn.textContent = '休';
+          restBtn.title = '切換為休止符 (REST)';
+          stepRow.append(upBtn, dnBtn, restBtn);
+
+          const solEl = document.createElement('div');
+          solEl.className = 'solfege-tag';
+          solEl.textContent = n.isRest ? '休止' : midiToSolfege(n.midi);
+          solEl.title = '點擊試聽此音';
+          solEl.addEventListener('click', () => {
+            if (!n.isRest && n.midi != null) playSingleTone(n.midi, 0, 0.45, 0.28);
+          });
+
+          const pIn = document.createElement('input');
+          pIn.type = 'text';
+          pIn.className = 'pitch-in';
+          pIn.value = n.pitchLabel;
+
+          const lIn = document.createElement('input');
+          lIn.type = 'text';
+          lIn.className = 'lyric-in';
+          lIn.placeholder = n.isRest ? '—' : '詞';
+          lIn.value = n.lyric || '';
+          lIn.disabled = n.isRest;
+
+          function applyPitch(newMidi) {
+            if (newMidi == null) {
+              n.isRest = true;
+              n.midi = null;
+              n.pitchLabel = 'REST';
+            } else {
+              const clamped = Math.max(36, Math.min(96, newMidi));
+              n.isRest = false;
+              n.midi = clamped;
+              n.pitchLabel = midiToLabel(clamped, preferFlat);
+              playSingleTone(clamped, 0, 0.4, 0.26);
+            }
+            n.dirty = true;
+            pIn.value = n.pitchLabel;
+            solEl.textContent = n.isRest ? '休止' : midiToSolfege(n.midi);
+            lIn.disabled = n.isRest;
+          }
+
+          upBtn.addEventListener('click', () => applyPitch((n.midi ?? 60) + 1));
+          dnBtn.addEventListener('click', () => applyPitch((n.midi ?? 60) - 1));
+          restBtn.addEventListener('click', () => applyPitch(n.isRest ? 60 : null));
+          pIn.addEventListener('change', () => {
+            const val = pIn.value.trim().toUpperCase();
+            if (val === 'REST') applyPitch(null);
+            else {
+              const parsed = pitchLabelToMidi(pIn.value.trim());
+              if (parsed != null) applyPitch(parsed);
+            }
+          });
+          lIn.addEventListener('input', () => {
+            n.lyric = lIn.value.trim();
+            n.dirty = true;
+          });
+
+          const lyrOps = document.createElement('div');
+          lyrOps.className = 'step-mini-row';
+          const pullBtn = document.createElement('button');
+          pullBtn.type = 'button';
+          pullBtn.className = 'mini-act';
+          pullBtn.textContent = '⇤';
+          pullBtn.title = '刪除此字並把後方歌詞往前拉一格';
+          pullBtn.disabled = n.isRest;
+          pullBtn.addEventListener('click', () => shiftLyrics(m.index, n.index, -1));
+
+          const anchorBtn = document.createElement('button');
+          anchorBtn.type = 'button';
+          anchorBtn.className = 'mini-act';
+          anchorBtn.textContent = '貼';
+          anchorBtn.title = '設為批量貼詞起點';
+          anchorBtn.disabled = n.isRest;
+          anchorBtn.addEventListener('click', () => {
+            pasteAnchor = { measureIdx: m.index, noteIdx: n.index };
+            lyricStartMeasure.value = String(m.index + 1);
+            updatePasteAnchorBadge();
+            updateLyricStats();
+            renderMeasures();
+          });
+
+          const pushBtn = document.createElement('button');
+          pushBtn.type = 'button';
+          pushBtn.className = 'mini-act';
+          pushBtn.textContent = '⇥';
+          pushBtn.title = '此格留白（延音），後方歌詞往右推一格';
+          pushBtn.disabled = n.isRest;
+          pushBtn.addEventListener('click', () => shiftLyrics(m.index, n.index, 1));
+
+          lyrOps.append(pullBtn, anchorBtn, pushBtn);
+          cell.append(stepRow, solEl, pIn, lIn, lyrOps);
+          if (n.isTieStop) {
+            const tag = document.createElement('span');
+            tag.className = 'tie-tag';
+            tag.textContent = '延音線';
+            cell.appendChild(tag);
+          }
+          strip.appendChild(cell);
+        });
+        card.appendChild(strip);
+        measuresList.appendChild(card);
+      });
+    }
+
+    function extractTokens(text) {
+      const cleaned = text.replace(/[\\s，。、；：！？「」『』（）()\\[\\].,!?;:"'—\\-]/g, '');
+      return Array.from(cleaned);
+    }
+
+    function updateLyricStats() {
+      const part = getActivePart();
+      if (!part) return;
+      const stream = getNoteStreamFrom(part, pasteAnchor.measureIdx, pasteAnchor.noteIdx, skipTiesCheck.checked);
+      const tokens = extractTokens(lyricPasteArea.value);
+      lyricStats.textContent = `貼上字數：${tokens.length} 字 · 自起始點起可用音符格：${stream.length} 格`;
+    }
+
+    onlyActiveCheck.addEventListener('change', () => {
+      pageIdx = 0;
+      renderPageControls();
+      renderMeasures();
+    });
+    pageSelect.addEventListener('change', () => {
+      pageIdx = parseInt(pageSelect.value, 10) || 0;
+      renderMeasures();
+    });
+    document.getElementById('prevPageBtn').addEventListener('click', () => {
+      if (pageIdx > 0) {
+        pageIdx--;
+        renderPageControls();
+        renderMeasures();
+      }
+    });
+    document.getElementById('nextPageBtn').addEventListener('click', () => {
+      const totalPages = Math.max(1, Math.ceil(getFilteredMeasures().length / PAGE_SIZE));
+      if (pageIdx + 1 < totalPages) {
+        pageIdx++;
+        renderPageControls();
+        renderMeasures();
+      }
+    });
+    document.getElementById('jumpMeasureBtn').addEventListener('click', () => {
+      const targetM = Math.max(1, parseInt(jumpMeasureInput.value, 10) || 1) - 1;
+      const list = getFilteredMeasures();
+      let pos = list.findIndex((m) => m.index >= targetM);
+      if (pos < 0) pos = Math.max(0, list.length - 1);
+      pageIdx = Math.floor(pos / PAGE_SIZE);
+      renderPageControls();
+      renderMeasures();
+    });
+    document.getElementById('stopAudioBtn').addEventListener('click', stopAudition);
+
+    lyricStartMeasure.addEventListener('change', () => {
+      const mIdx = Math.max(0, (parseInt(lyricStartMeasure.value, 10) || 1) - 1);
+      pasteAnchor = { measureIdx: mIdx, noteIdx: -1 };
+      updatePasteAnchorBadge();
+      updateLyricStats();
+      renderMeasures();
+    });
+    document.getElementById('resetPasteAnchorBtn').addEventListener('click', () => {
+      pasteAnchor.noteIdx = -1;
+      updatePasteAnchorBadge();
+      updateLyricStats();
+      renderMeasures();
+    });
+    lyricPasteArea.addEventListener('input', updateLyricStats);
+    skipTiesCheck.addEventListener('change', updateLyricStats);
+
+    document.getElementById('applyLyricsBtn').addEventListener('click', () => {
+      const part = getActivePart();
+      if (!part) return;
+      const tokens = extractTokens(lyricPasteArea.value);
+      const stream = getNoteStreamFrom(part, pasteAnchor.measureIdx, pasteAnchor.noteIdx, skipTiesCheck.checked);
+      let count = 0;
+      for (let i = 0; i < tokens.length && i < stream.length; i++) {
+        stream[i].lyric = tokens[i];
+        stream[i].dirty = true;
+        count++;
+      }
+      renderMeasures();
+      setStatus(`已填入 ${count} 個字至 ${part.name || part.id}（可用 ⇤ / ⇥ 微調對位）`);
+    });
+
+    document.getElementById('clearLyricsBtn').addEventListener('click', () => {
+      const part = getActivePart();
+      if (!part) return;
+      part.measures.forEach((m) => m.notes.forEach((n) => {
+        if (n.lyric) {
+          n.lyric = '';
+          n.dirty = true;
+        }
+      }));
+      renderMeasures();
+      setStatus(`已清空 ${part.name || part.id} 的歌詞`);
+    });
 
     async function reorderSong(direction) {
       if (!currentSong) return;
@@ -382,216 +1003,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     document.getElementById('moveDownBtn').addEventListener('click', () => reorderSong('down'));
     document.getElementById('deleteSongBtn').addEventListener('click', deleteCurrentSong);
 
-    async function loadSong(file) {
-      setStatus('讀取中...');
-      const res = await fetch('/api/song?file=' + encodeURIComponent(file));
-      const data = await res.json();
-      if (!res.ok) {
-        setStatus(data.error || '讀取失敗', true);
-        return;
-      }
-      currentSong = data;
-      activePartId = currentSong.parts[0]?.id || null;
-      pageOffset = 0;
-      renderAll();
-      setStatus('已載入：' + currentSong.title);
-    }
-
-    function renderAll() {
-      titleInput.value = currentSong.title;
-      bpmInput.value = String(currentSong.bpm);
-
-      partsGrid.innerHTML = '';
-      partSelect.innerHTML = '';
-      currentSong.parts.forEach((p) => {
-        const lbl = document.createElement('label');
-        lbl.className = 'field';
-        const span = document.createElement('span');
-        span.textContent = `聲部 ${p.id}`;
-        const inp = document.createElement('input');
-        inp.type = 'text';
-        inp.value = p.name;
-        inp.addEventListener('input', () => {
-          p.name = inp.value;
-          const opt = partSelect.querySelector(`option[value="${p.id}"]`);
-          if (opt) opt.textContent = p.name || p.id;
-        });
-        lbl.append(span, inp);
-        partsGrid.appendChild(lbl);
-
-        const opt = document.createElement('option');
-        opt.value = p.id;
-        opt.textContent = p.name || p.id;
-        if (p.id === activePartId) opt.selected = true;
-        partSelect.appendChild(opt);
-      });
-
-      const part = getActivePart();
-      const totalM = part ? part.measures.length : 0;
-      lyricStartMeasure.max = String(Math.max(1, totalM));
-
-      pageSelect.innerHTML = '';
-      for (let start = 0; start < totalM; start += PAGE_SIZE) {
-        const end = Math.min(totalM, start + PAGE_SIZE);
-        const opt = document.createElement('option');
-        opt.value = String(start);
-        opt.textContent = `M${start + 1} – M${end}`;
-        if (start === pageOffset) opt.selected = true;
-        pageSelect.appendChild(opt);
-      }
-
-      renderMeasures();
-      updateLyricStats();
-    }
-
-    function getActivePart() {
-      return currentSong?.parts.find((p) => p.id === activePartId) || currentSong?.parts[0];
-    }
-
-    function renderMeasures() {
-      measuresList.innerHTML = '';
-      const part = getActivePart();
-      if (!part) return;
-      const slice = part.measures.slice(pageOffset, pageOffset + PAGE_SIZE);
-
-      slice.forEach((m) => {
-        const card = document.createElement('div');
-        card.className = 'm-card';
-
-        const head = document.createElement('div');
-        head.className = 'm-head';
-        const badge = document.createElement('span');
-        badge.className = 'm-badge';
-        badge.textContent = `第 ${m.number} 小節`;
-
-        const chordWrap = document.createElement('label');
-        chordWrap.className = 'chord-inline';
-        chordWrap.textContent = '和弦 ';
-        const chordIn = document.createElement('input');
-        chordIn.type = 'text';
-        chordIn.placeholder = '例如 G';
-        chordIn.value = currentSong.measureChords[m.index] || '';
-        chordIn.addEventListener('input', () => {
-          currentSong.measureChords[m.index] = chordIn.value.trim();
-        });
-        chordWrap.appendChild(chordIn);
-        head.append(badge, chordWrap);
-        card.appendChild(head);
-
-        const strip = document.createElement('div');
-        strip.className = 'notes-strip';
-        m.notes.forEach((n) => {
-          const cell = document.createElement('div');
-          cell.className = 'note-cell' + (n.isTieStop ? ' is-tie' : '');
-
-          const pIn = document.createElement('input');
-          pIn.type = 'text';
-          pIn.className = 'pitch-in';
-          pIn.value = n.pitchLabel;
-          pIn.title = '輸入音名如 D4 / F#4，或 REST';
-          pIn.addEventListener('change', () => {
-            n.pitchLabel = pIn.value.trim().toUpperCase();
-            if (n.pitchLabel === 'REST') n.isRest = true;
-            else n.isRest = false;
-            n.dirty = true;
-          });
-
-          const lIn = document.createElement('input');
-          lIn.type = 'text';
-          lIn.className = 'lyric-in';
-          lIn.placeholder = n.isRest ? '休' : '詞';
-          lIn.value = n.lyric || '';
-          lIn.disabled = n.isRest;
-          lIn.addEventListener('input', () => {
-            n.lyric = lIn.value.trim();
-            n.dirty = true;
-          });
-
-          cell.append(pIn, lIn);
-          if (n.isTieStop) {
-            const tag = document.createElement('span');
-            tag.className = 'tie-tag';
-            tag.textContent = '延音';
-            cell.appendChild(tag);
-          }
-          strip.appendChild(cell);
-        });
-        card.appendChild(strip);
-        measuresList.appendChild(card);
-      });
-    }
-
-    function extractTokens(text) {
-      // Split CJK single chars and Latin/numbered syllables cleanly, ignoring punctuation
-      const cleaned = text.replace(/[\\s，。、；：！？「」『』（）()\\[\\].,!?;:"'—\\-]/g, '');
-      const tokens = [];
-      for (const ch of cleaned) {
-        tokens.push(ch);
-      }
-      return tokens;
-    }
-
-    function updateLyricStats() {
-      const part = getActivePart();
-      if (!part) return;
-      const startM = Math.max(1, parseInt(lyricStartMeasure.value, 10) || 1) - 1;
-      const skipTies = skipTiesCheck.checked;
-      let slots = 0;
-      for (let i = startM; i < part.measures.length; i++) {
-        for (const n of part.measures[i].notes) {
-          if (!n.isRest && (!skipTies || !n.isTieStop)) slots++;
-        }
-      }
-      const tokens = extractTokens(lyricPasteArea.value);
-      lyricStats.textContent = `貼上字數：${tokens.length} 字 · 自 M${startM + 1} 起可用音符格：${slots} 格`;
-    }
-
-    partSelect.addEventListener('change', () => {
-      activePartId = partSelect.value;
-      pageOffset = 0;
-      renderAll();
-    });
-    pageSelect.addEventListener('change', () => {
-      pageOffset = parseInt(pageSelect.value, 10) || 0;
-      renderMeasures();
-    });
-    lyricPasteArea.addEventListener('input', updateLyricStats);
-    lyricStartMeasure.addEventListener('input', updateLyricStats);
-    skipTiesCheck.addEventListener('change', updateLyricStats);
-
-    document.getElementById('applyLyricsBtn').addEventListener('click', () => {
-      const part = getActivePart();
-      if (!part) return;
-      const tokens = extractTokens(lyricPasteArea.value);
-      const startM = Math.max(1, parseInt(lyricStartMeasure.value, 10) || 1) - 1;
-      const skipTies = skipTiesCheck.checked;
-      let cursor = 0;
-      for (let i = startM; i < part.measures.length && cursor < tokens.length; i++) {
-        for (const n of part.measures[i].notes) {
-          if (cursor >= tokens.length) break;
-          if (!n.isRest && (!skipTies || !n.isTieStop)) {
-            n.lyric = tokens[cursor++];
-            n.dirty = true;
-          }
-        }
-      }
-      renderMeasures();
-      setStatus(`已填入 ${cursor} 個字至 ${part.name || part.id}（請確認對齊後儲存）`);
-    });
-
-    document.getElementById('clearLyricsBtn').addEventListener('click', () => {
-      const part = getActivePart();
-      if (!part) return;
-      part.measures.forEach((m) => m.notes.forEach((n) => {
-        if (n.lyric) {
-          n.lyric = '';
-          n.dirty = true;
-        }
-      }));
-      renderMeasures();
-      setStatus(`已清空 ${part.name || part.id} 的歌詞`);
-    });
-
     async function saveSong(pushToGit) {
       if (!currentSong && !pushToGit) return;
       setStatus(pushToGit ? '正在儲存並推送至 GitHub...' : '儲存中...');
@@ -605,6 +1016,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         setStatus(data.message || data.error || '完成', !res.ok);
         return;
       }
+
       const noteUpdates = [];
       currentSong.parts.forEach((p) => {
         p.measures.forEach((m) => {
@@ -643,13 +1055,18 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         setStatus(data.error || '儲存失敗', true);
         return;
       }
-      currentSong.parts.forEach((p) => p.measures.forEach((m) => m.notes.forEach((n) => { n.dirty = false; })));
+      currentSong.parts.forEach((p) => mClearDirty(p));
       setStatus(data.message || '已儲存');
+    }
+
+    function mClearDirty(p) {
+      p.measures.forEach((m) => m.notes.forEach((n) => { n.dirty = false; }));
     }
 
     document.getElementById('saveLocalBtn').addEventListener('click', () => saveSong(false));
     document.getElementById('savePushBtn').addEventListener('click', () => saveSong(true));
     document.getElementById('closeBtn').addEventListener('click', async () => {
+      stopAudition();
       await fetch('/api/close', { method: 'POST' }).catch(() => {});
       document.body.innerHTML = '<div style="text-align:center;padding:60px;color:#34d399;font-family:sans-serif;"><h2>已關閉本機調校視窗</h2><p style="color:#98a2b8;">可以關閉此分頁並回到 Yazi。</p></div>';
     });
@@ -719,6 +1136,45 @@ def resolve_song_path(file_ref: str, allowed_explicit: Path | None) -> Path:
     raise ValueError('只允許讀取或修改 library/ 內的樂譜或指定開啟的檔案')
 
 
+def _is_generic_part_name(name: str) -> bool:
+    return not name or bool(re.match(r'^(voice|vocal|melody|part\s*\d*|staff\s*\d*|聲部\s*\d*)$', name.strip().lower()))
+
+
+def infer_smart_part_names(parts_meta: list[dict]) -> dict[str, str]:
+    """Label generic Voice tracks as Soprano/Alto/Tenor/Bass/Piano for easier desktop tuning."""
+    names = {p['id']: p['rawName'] for p in parts_meta}
+    vocals = [p for p in parts_meta if p['role'] == 'vocal']
+    generic_vocals = [p for p in vocals if _is_generic_part_name(p['rawName'])]
+
+    if len(generic_vocals) >= 2 or (len(vocals) >= 2 and len({p['rawName'] for p in vocals}) < len(vocals)):
+        remaining = []
+        for p in vocals:
+            if not _is_generic_part_name(p['rawName']) and sum(1 for x in vocals if x['rawName'] == p['rawName']) == 1:
+                continue
+            if p['clefSign'] == 'G' and p['clefOctave'] == -1:
+                names[p['id']] = 'Tenor (男高音)'
+            elif p['clefSign'] == 'F':
+                names[p['id']] = 'Bass (男低音)'
+            else:
+                remaining.append(p)
+        labels_by_count = {
+            1: ['Soprano / Melody (女高音)'],
+            2: ['Soprano (女高音)', 'Alto (女低音)'],
+            3: ['Soprano (女高音)', 'Alto (女低音)', 'Tenor (男高音)'],
+            4: ['Soprano (女高音)', 'Alto (女低音)', 'Tenor (男高音)', 'Bass (男低音)'],
+        }
+        labels = labels_by_count.get(len(remaining), [f'Vocal {i + 1}' for i in range(len(remaining))])
+        for idx, p in enumerate(remaining):
+            names[p['id']] = labels[idx]
+    elif len(vocals) == 1 and _is_generic_part_name(vocals[0]['rawName']):
+        names[vocals[0]['id']] = '主唱旋律 (Voice)'
+
+    for p in parts_meta:
+        if p['role'] == 'piano' and re.fullmatch(r'piano', p['rawName'].strip(), re.I):
+            names[p['id']] = 'Piano (鋼琴伴奏)'
+    return names
+
+
 def parse_song_for_ui(xml_path: Path, file_ref: str) -> dict:
     tree = ET.parse(xml_path)
     root = tree.getroot()
@@ -731,35 +1187,71 @@ def parse_song_for_ui(xml_path: Path, file_ref: str) -> dict:
         except ValueError:
             pass
 
-    part_names = {}
+    raw_part_names = {}
     for sp in root.findall('.//part-list/score-part'):
         pid = sp.get('id', '')
-        part_names[pid] = (sp.findtext('part-name') or pid).strip()
+        raw_part_names[pid] = (sp.findtext('part-name') or pid).strip()
 
+    key_fifths = 0
     measure_chords: dict[int, str] = {}
-    parts_data = []
+    parts_meta = []
+    parsed_parts = []
+
     for p_idx, part_el in enumerate(root.findall('.//part')):
         pid = part_el.get('id') or f'P{p_idx + 1}'
+        raw_name = raw_part_names.get(pid, pid)
+        staves = max(1, int(float(part_el.findtext('.//attributes/staves') or '1')))
+        clef_sign = (part_el.findtext('.//attributes/clef/sign') or 'G').strip()
+        clef_oct = int(float(part_el.findtext('.//attributes/clef/clef-octave-change') or '0'))
+        lower = raw_name.lower()
+        role = 'piano' if (staves >= 2 or re.search(r'(piano|pno|keyboard|伴奏|鋼琴)', lower)) else 'vocal'
+        parts_meta.append({
+            'id': pid,
+            'rawName': raw_name,
+            'role': role,
+            'clefSign': clef_sign,
+            'clefOctave': clef_oct,
+        })
+
+        divisions = 4
         measures_data = []
+        singing_measures = 0
+
         for m_idx, m_el in enumerate(part_el.findall('measure')):
+            div_text = m_el.findtext('attributes/divisions')
+            if div_text:
+                divisions = max(1, int(float(div_text)))
+            fifths_text = m_el.findtext('attributes/key/fifths')
+            if p_idx == 0 and fifths_text is not None:
+                key_fifths = int(float(fifths_text))
             if p_idx == 0:
                 harm = m_el.find('harmony')
                 if harm is not None:
                     measure_chords[m_idx] = format_harmony_element(harm)
 
             notes_data = []
+            offset_divs = 0
+            has_sung_note = False
             for n_idx, n_el in enumerate(m_el.findall('note')):
                 if n_el.find('chord') is not None:
                     continue
+                dur_divs = float(n_el.findtext('duration') or '0')
+                dur_beats = max(0.125, dur_divs / divisions)
+                offset_beats = offset_divs / divisions
+                offset_divs += dur_divs
+
                 is_rest = n_el.find('rest') is not None
                 if is_rest:
                     pitch_label = 'REST'
+                    midi = None
                 else:
+                    has_sung_note = True
                     step = (n_el.findtext('pitch/step') or 'C').strip()
                     alter = int(float(n_el.findtext('pitch/alter') or '0'))
-                    octave = (n_el.findtext('pitch/octave') or '4').strip()
+                    octave = int(float(n_el.findtext('pitch/octave') or '4'))
                     alt_str = '#' if alter > 0 else 'b' if alter < 0 else ''
                     pitch_label = f'{step}{alt_str}{octave}'
+                    midi = (octave + 1) * 12 + STEP_TO_SEMITONE.get(step, 0) + alter
 
                 tie_types = {t.get('type') for t in n_el.findall('tie')}
                 is_tie_stop = 'stop' in tie_types and 'start' not in tie_types
@@ -769,26 +1261,36 @@ def parse_song_for_ui(xml_path: Path, file_ref: str) -> dict:
                     'isRest': is_rest,
                     'isTieStop': is_tie_stop,
                     'pitchLabel': pitch_label,
+                    'midi': midi,
+                    'offsetBeats': round(offset_beats, 4),
+                    'durationBeats': round(dur_beats, 4),
                     'lyric': lyric,
                 })
 
+            if has_sung_note:
+                singing_measures += 1
             measures_data.append({
                 'index': m_idx,
                 'number': m_el.get('number') or str(m_idx + 1),
                 'notes': notes_data,
             })
 
-        parts_data.append({
+        parsed_parts.append({
             'id': pid,
-            'name': part_names.get(pid, pid),
+            'singingMeasures': singing_measures,
             'measures': measures_data,
         })
+
+    smart_names = infer_smart_part_names(parts_meta)
+    for part_obj in parsed_parts:
+        part_obj['name'] = smart_names.get(part_obj['id'], part_obj['id'])
 
     return {
         'file': file_ref,
         'title': title,
         'bpm': bpm,
-        'parts': parts_data,
+        'keyFifths': key_fifths,
+        'parts': parsed_parts,
         'measureChords': measure_chords,
     }
 
@@ -828,7 +1330,6 @@ def apply_song_edits(xml_path: Path, payload: dict) -> tuple[str, int]:
 
     parts_by_id = {p.get('id') or f'P{i + 1}': p for i, p in enumerate(root.findall('.//part'))}
 
-    # Update measure chords on primary part
     measure_chords = payload.get('measureChords') or {}
     primary_part = root.find('.//part')
     if primary_part is not None:
@@ -853,7 +1354,6 @@ def apply_song_edits(xml_path: Path, payload: dict) -> tuple[str, int]:
                         break
                 m_el.insert(insert_pos, build_harmony_element(match, 0))
 
-    # Apply note & lyric updates
     for upd in payload.get('noteUpdates') or []:
         part_el = parts_by_id.get(upd.get('partId'))
         if part_el is None:
@@ -868,8 +1368,8 @@ def apply_song_edits(xml_path: Path, payload: dict) -> tuple[str, int]:
             continue
         n_el = notes[n_idx]
 
-        pitch_str = str(upd.get('pitchLabel') or '').strip().upper().replace('♭', 'B')
-        if pitch_str == 'REST':
+        pitch_str = str(upd.get('pitchLabel') or '').strip().replace('♭', 'b').replace('♯', '#')
+        if pitch_str.upper() == 'REST':
             old_pitch = n_el.find('pitch')
             if old_pitch is not None:
                 n_el.remove(old_pitch)
@@ -879,7 +1379,7 @@ def apply_song_edits(xml_path: Path, payload: dict) -> tuple[str, int]:
                 n_el.remove(old_l)
             continue
 
-        pm = PITCH_RE.match(pitch_str)
+        pm = PITCH_RE.match(pitch_str[0].upper() + pitch_str[1:]) if pitch_str else None
         if not pm:
             raise ValueError(f'無法識別音高格式：{pitch_str}（請輸入如 D4、F#4 或 REST）')
         step, alt, octv = pm.groups()
@@ -911,7 +1411,6 @@ def apply_song_edits(xml_path: Path, payload: dict) -> tuple[str, int]:
 
     tree.write(xml_path, encoding='utf-8', xml_declaration=True)
 
-    # Sync index.json metadata if this file lives inside library/
     try:
         rel_file = str(xml_path.resolve().relative_to(ROOT_DIR))
     except ValueError:
@@ -1062,13 +1561,14 @@ def run_tuner(explicit_file: Path | None) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description='Tune Singphony MusicXML scores and lyrics locally')
-    ap.add_argument('file', nargs='?', help='Optional .musicxml file to edit')
+    ap.add_argument('files', nargs='*', help='Optional .musicxml file to edit')
     args = ap.parse_args()
     explicit = None
-    if args.file:
-        cand = Path(args.file).resolve()
+    for raw in args.files:
+        cand = Path(raw).resolve()
         if cand.is_file() and cand.suffix.lower() in ('.musicxml', '.xml'):
             explicit = cand
+            break
     return run_tuner(explicit)
 
 
