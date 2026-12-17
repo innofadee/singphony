@@ -1,6 +1,17 @@
 {
   "songs": [
     {
+      "id": "yb-017-20261217181051",
+      "title": "YB_017 仍然相信祢",
+      "subtitle": "1 聲部 · 48 小節",
+      "defaultBpm": 72,
+      "partsCount": 1,
+      "measuresCount": 48,
+      "file": "library/yb-017-20261217181051.musicxml",
+      "updatedAt": "2026-12-17T18:10:51.321596+00:00",
+      "hidden": true
+    },
+    {
       "id": "song-20261217041058",
       "title": "讚美三一上帝",
       "subtitle": "1 聲部 · 29 小節",
