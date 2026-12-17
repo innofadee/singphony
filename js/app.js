@@ -825,9 +825,12 @@ class SingphonyApp {
 
     if (targetIdx >= 0 && this.karaokeEls[targetIdx]) {
       const targetEl = this.karaokeEls[targetIdx];
-      // Keep the active note near slot 2-3 from the left so upcoming notes scroll across the line
-      const leftAnchor = Math.min(118, Math.max(72, strip.clientWidth * 0.22));
-      const desiredLeft = Math.max(0, targetEl.offsetLeft - leftAnchor);
+      // Compute position relative to strip viewport (independent of offsetParent / window margins)
+      const stripRect = strip.getBoundingClientRect();
+      const targetRect = targetEl.getBoundingClientRect();
+      const relLeft = targetRect.left - stripRect.left + strip.scrollLeft;
+      const leftAnchor = Math.min(120, Math.max(56, strip.clientWidth * 0.22));
+      const desiredLeft = Math.max(0, relLeft - leftAnchor);
       strip.scrollTo({
         left: desiredLeft,
         behavior: this.engine.isPlaying ? 'smooth' : 'auto',

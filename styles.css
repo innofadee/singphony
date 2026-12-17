@@ -398,12 +398,13 @@ html, body {
 }
 
 .karaoke-strip {
+  position: relative;
   display: flex;
   align-items: stretch;
   gap: 5px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 2px 0;
+  padding: 4px 2px;
 }
 
 .karaoke-strip::-webkit-scrollbar {
@@ -468,14 +469,19 @@ html, body {
 }
 
 .k-note.is-active {
-  background: rgba(59, 130, 246, 0.28);
-  border-color: var(--blue);
+  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  border-color: #93c5fd;
+  box-shadow: 0 0 12px rgba(59, 130, 246, 0.55);
   transform: scale(1.06);
   opacity: 1;
 }
 
 .k-note.is-active .k-sol {
-  color: #93c5fd;
+  color: #ffffff;
+}
+
+.k-note.is-active .k-pitch {
+  color: #dbeafe;
 }
 
 .k-note.is-upcoming {

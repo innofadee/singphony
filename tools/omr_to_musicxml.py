@@ -59,6 +59,7 @@ def load_staffs(txt_path: Path, img_h: int, img_w: int):
             y1 = max(0, int((yc - h / 2) * img_h))
             y2 = min(img_h, int((yc + h / 2) * img_h))
             staffs.append((x1, y1, x2, y2))
+    staffs.sort(key=lambda b: (b[1], b[0]))
     return staffs
 
 
@@ -168,12 +169,15 @@ def crop_to_data_url(img: np.ndarray, x1: int, y1: int, x2: int, y2: int) -> str
     return 'data:image/png;base64,' + base64.b64encode(buf.tobytes()).decode('ascii')
 
 
-def extract_staff_lyrics(ocr: RapidOCR, img: np.ndarray, x1: int, y1: int, x2: int, y2: int):
+def extract_staff_lyrics(ocr: RapidOCR, img: np.ndarray, x1: int, y1: int, x2: int, y2: int, next_y1: int | None = None):
     """Extract top CJK lyric characters below a vocal staff with estimated x-centers."""
     h, w = img.shape[:2]
     sh = max(40, y2 - y1)
     band_y1 = max(0, int(y2 - 0.05 * sh))
-    band_y2 = min(h, int(y2 + 1.45 * sh))
+    max_y2 = int(y2 + 2.1 * sh)
+    if next_y1 is not None and next_y1 > y2 + 12:
+        max_y2 = min(max_y2, int(next_y1 - 0.08 * sh))
+    band_y2 = min(h, max_y2)
     if band_y2 <= band_y1 + 8:
         return []
     pad_x1 = max(0, x1 - 30)
@@ -187,7 +191,7 @@ def extract_staff_lyrics(ocr: RapidOCR, img: np.ndarray, x1: int, y1: int, x2: i
 
     raw_items = []
     for box, txt, score in zip(res.boxes, res.txts, res.scores):
-        if score < 0.45:
+        if score < 0.35:
             continue
         chars = [c for c in txt if '\u4e00' <= c <= '\u9fff']
         if not chars:
@@ -232,7 +236,7 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs):
     staff_chords = []
     staff_suspects = []
     staff_lyrics = []
-    for (x1, y1, x2, y2) in staffs:
+    for idx, (x1, y1, x2, y2) in enumerate(staffs):
         sh = max(40, y2 - y1)
         band_y1 = max(0, int(y1 - 1.5 * sh))
         band_y2 = max(band_y1 + 10, int(y1 + 0.1 * sh))
@@ -288,7 +292,8 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs):
         suspects.sort(key=lambda s: s['cx'])
         staff_chords.append(chords)
         staff_suspects.append(suspects)
-        staff_lyrics.append(extract_staff_lyrics(ocr, img, x1, y1, x2, y2))
+        next_y1 = staffs[idx + 1][1] if idx + 1 < len(staffs) else None
+        staff_lyrics.append(extract_staff_lyrics(ocr, img, x1, y1, x2, y2, next_y1))
 
     return tempo, staff_chords, staff_suspects, staff_lyrics
 
@@ -318,9 +323,9 @@ def compute_measure_edges(gray: np.ndarray, box, sys_measures) -> list[int]:
     return edges
 
 
-def inject_lyrics_for_measure(m_el: ET.Element, chars: list[str]) -> None:
+def inject_lyrics_for_measure(m_el: ET.Element, chars: list[str]) -> int:
     if not chars:
-        return
+        return 0
     melody_notes = []
     for n in m_el.findall('note'):
         if n.find('rest') is not None or n.find('chord') is not None:
@@ -332,10 +337,36 @@ def inject_lyrics_for_measure(m_el: ET.Element, chars: list[str]) -> None:
             continue
         melody_notes.append(n)
 
+    count = 0
     for n, ch in zip(melody_notes, chars):
         lyr = ET.SubElement(n, 'lyric', number='1')
         ET.SubElement(lyr, 'syllabic').text = 'single'
         ET.SubElement(lyr, 'text').text = ch
+        count += 1
+    return count
+
+
+def cluster_page_staffs(staff_entries: list[tuple], sys_count: int, staves_per_sys: int) -> list[list[tuple]]:
+    """Split a page's sorted staff detections into `sys_count` vertical system groups."""
+    if sys_count <= 0 or not staff_entries:
+        return []
+    if len(staff_entries) == sys_count * staves_per_sys:
+        return [staff_entries[i * staves_per_sys : (i + 1) * staves_per_sys] for i in range(sys_count)]
+    if sys_count == 1 or len(staff_entries) <= sys_count:
+        return [staff_entries[i : i + 1] for i in range(min(sys_count, len(staff_entries)))]
+
+    gaps = [
+        (staff_entries[i + 1][1][1] - staff_entries[i][1][3], i + 1)
+        for i in range(len(staff_entries) - 1)
+    ]
+    split_indices = sorted(idx for _, idx in sorted(gaps, key=lambda g: g[0], reverse=True)[: sys_count - 1])
+    groups = []
+    prev = 0
+    for s_idx in split_indices:
+        groups.append(staff_entries[prev:s_idx])
+        prev = s_idx
+    groups.append(staff_entries[prev:])
+    return groups
 
 
 def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_path: Path):
@@ -382,38 +413,85 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
         sound = ET.Element('sound', tempo=str(detected_tempo))
         measures[0].insert(0, sound)
 
-    # Inject lyrics for vocal parts across all systems (works for both single-line and multi-part scores)
+    # Inject lyrics per page & vertical system cluster (handles partial intro systems cleanly)
     stave_counts = [
         max(1, int(float(p.findtext('.//attributes/staves') or '1')))
         for p in parts
     ]
     staves_per_sys = sum(stave_counts)
-    if systems and staves_per_sys > 0 and len(all_staff_data) >= len(systems) * staves_per_sys:
-        staff_offset = 0
-        for p_idx, p_el in enumerate(parts):
-            p_id = p_el.get('id', '')
-            p_name = (root.findtext(f'.//score-part[@id="{p_id}"]/part-name') or '').lower()
-            is_piano = stave_counts[p_idx] >= 2 or bool(re.search(r'(piano|pno|伴奏|鋼琴)', p_name))
-            if not is_piano:
-                p_measures = p_el.findall('measure')
-                m_cursor = 0
-                for sys_idx, sys_measures in enumerate(systems):
-                    staff_idx = sys_idx * staves_per_sys + staff_offset
-                    gray, box, _, _, lyrics = all_staff_data[staff_idx]
-                    n_m = len(sys_measures)
-                    sys_p_measures = p_measures[m_cursor : m_cursor + n_m]
-                    m_cursor += n_m
-                    if not lyrics or not sys_p_measures:
-                        continue
-                    edges = compute_measure_edges(gray, box, sys_p_measures)
-                    remaining_lyr = list(lyrics)
-                    for m_idx, pm_el in enumerate(sys_p_measures):
-                        mx1, mx2 = edges[m_idx], edges[m_idx + 1]
-                        left_tol = 35 if m_idx == 0 else 16
-                        m_chars = [ch for (cx, ch) in remaining_lyr if (mx1 - left_tol) <= cx < (mx2 - 12)]
-                        remaining_lyr = [item for item in remaining_lyr if not ((mx1 - left_tol) <= item[0] < (mx2 - 12))]
-                        inject_lyrics_for_measure(pm_el, m_chars)
-            staff_offset += stave_counts[p_idx]
+    vocal_part_indices = []
+    for p_idx, p_el in enumerate(parts):
+        p_id = p_el.get('id', '')
+        p_name = (root.findtext(f'.//score-part[@id="{p_id}"]/part-name') or '').lower()
+        is_piano = stave_counts[p_idx] >= 2 or bool(re.search(r'(piano|pno|伴奏|鋼琴)', p_name))
+        if not is_piano:
+            vocal_part_indices.append(p_idx)
+
+    # Split global systems per page using measure boundaries from page_measure_counts
+    page_system_groups = []
+    if len(page_measure_counts) == len(page_infos) and sum(page_measure_counts) == len(measures):
+        acc = 0
+        page_ranges = []
+        for cnt in page_measure_counts:
+            page_ranges.append((acc, acc + cnt))
+            acc += cnt
+        sys_idx_cursor = 0
+        m_global_cursor = 0
+        for p_start, p_end in page_ranges:
+            p_sys_list = []
+            while sys_idx_cursor < len(systems) and m_global_cursor < p_end:
+                sys_m = systems[sys_idx_cursor]
+                p_sys_list.append((m_global_cursor, sys_m))
+                m_global_cursor += len(sys_m)
+                sys_idx_cursor += 1
+            page_system_groups.append(p_sys_list)
+    elif page_infos:
+        # Fallback: single group if page counts didn't match cleanly
+        m_cur = 0
+        single_group = []
+        for sys_m in systems:
+            single_group.append((m_cur, sys_m))
+            m_cur += len(sys_m)
+        page_system_groups = [single_group]
+
+    total_ocr_chars = 0
+    total_injected_lyrics = 0
+    for p_num, p_sys_list in enumerate(page_system_groups):
+        if p_num >= len(page_infos):
+            break
+        _, gray, staffs, chords_list, suspects_list, lyrics_list = page_infos[p_num]
+        page_entries = [
+            (gray, box, ch, su, ly)
+            for box, ch, su, ly in zip(staffs, chords_list, suspects_list, lyrics_list)
+        ]
+        total_ocr_chars += sum(len(entry[4]) for entry in page_entries)
+        sys_staff_groups = cluster_page_staffs(page_entries, len(p_sys_list), staves_per_sys)
+        for (m_start_idx, sys_measures), sys_staffs in zip(p_sys_list, sys_staff_groups):
+            if not sys_staffs or not sys_measures:
+                continue
+            # If this system has fewer staves than all parts (e.g. piano intro), map only if vocal count fits
+            if len(sys_staffs) < len(vocal_part_indices) or len(sys_staffs) == 2 and len(parts) > 2:
+                continue
+            staff_offset = 0
+            for p_idx in range(len(parts)):
+                if staff_offset >= len(sys_staffs):
+                    break
+                if p_idx in vocal_part_indices:
+                    gray_s, box_s, _, _, lyrics_s = sys_staffs[staff_offset]
+                    p_measures = parts[p_idx].findall('measure')
+                    sys_p_measures = p_measures[m_start_idx : m_start_idx + len(sys_measures)]
+                    if lyrics_s and sys_p_measures:
+                        edges = compute_measure_edges(gray_s, box_s, sys_p_measures)
+                        remaining_lyr = list(lyrics_s)
+                        for m_idx, pm_el in enumerate(sys_p_measures):
+                            mx1, mx2 = edges[m_idx], edges[m_idx + 1]
+                            left_tol = 35 if m_idx == 0 else 16
+                            m_chars = [ch for (cx, ch) in remaining_lyr if (mx1 - left_tol) <= cx < (mx2 - 12)]
+                            remaining_lyr = [item for item in remaining_lyr if not ((mx1 - left_tol) <= item[0] < (mx2 - 12))]
+                            total_injected_lyrics += inject_lyrics_for_measure(pm_el, m_chars)
+                staff_offset += stave_counts[p_idx]
+
+    print(f'[OMR] 歌詞偵測：{total_ocr_chars} 字，寫入譜面：{total_injected_lyrics} 個音符')
 
     clarifications = []
     empty_chord_measures = []
