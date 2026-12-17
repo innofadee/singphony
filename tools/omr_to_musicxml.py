@@ -939,8 +939,14 @@ def run_omr_pipeline(
     ocr: RapidOCR | None = None,
 ) -> dict:
     if homr_bin is None:
+        venv_homr = Path(sys.executable).parent / 'homr'
         sibling_homr = Path(sys.executable).resolve().parent / 'homr'
-        homr_bin = sibling_homr if sibling_homr.exists() else (Path(__file__).resolve().parent.parent / '.venv' / 'bin' / 'homr')
+        if venv_homr.exists():
+            homr_bin = venv_homr
+        elif sibling_homr.exists():
+            homr_bin = sibling_homr
+        else:
+            homr_bin = Path(__file__).resolve().parent.parent / '.venv' / 'bin' / 'homr'
     if ocr is None:
         ocr = RapidOCR()
 
@@ -977,6 +983,8 @@ def run_omr_pipeline(
             )
             page_xml = cp.with_suffix('.musicxml')
             if proc.returncode != 0 or not page_xml.exists():
+                if proc.returncode != 0 and proc.stderr:
+                    print(f'[homr] 第 {idx + 1} 頁失敗 (exit={proc.returncode}): {proc.stderr.strip()}', file=sys.stderr)
                 continue
 
             img_clean = cv2.imread(str(cp))
