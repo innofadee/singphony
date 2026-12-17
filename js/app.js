@@ -1309,7 +1309,7 @@ class SingphonyApp {
     segments.forEach((seg) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `k-note${seg.isRest ? ' is-rest' : ''}${seg.isTiedCont ? ' is-tied-cont' : ''}${seg.stepSpan <= 2 ? ' is-narrow' : ''}`;
+      btn.className = `k-note${seg.isRest ? ' is-rest' : ''}${seg.isTiedCont ? ' is-tied-cont' : ''}${seg.stepSpan <= 2 ? ' is-narrow' : ''}${seg.stepSpan <= 1 ? ' is-tiny' : ''}`;
       btn.style.setProperty('--note-steps', String(seg.stepSpan));
 
       const topEl = document.createElement('span');

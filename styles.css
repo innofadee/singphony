@@ -610,7 +610,10 @@ html, body {
 
 .k-note {
   grid-column: span var(--note-steps, 4);
+  position: relative;
   min-width: 0;
+  -webkit-appearance: none;
+  appearance: none;
   border: 1px solid rgba(96, 165, 250, 0.22);
   background: rgba(59, 130, 246, 0.09);
   color: var(--text);
@@ -674,8 +677,23 @@ html, body {
   white-space: nowrap;
 }
 
+.k-note.is-narrow {
+  padding: 2px 0;
+  overflow: visible;
+}
+
 .k-note.is-narrow .k-pitch {
   display: none;
+}
+
+.k-note.is-narrow .k-top {
+  max-width: none;
+  overflow: visible;
+}
+
+.k-note.is-narrow .k-sol {
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .k-note.is-past {
@@ -683,6 +701,7 @@ html, body {
 }
 
 .k-note.is-active {
+  z-index: 2;
   background: linear-gradient(135deg, #2563eb, #7c3aed);
   border-color: #93c5fd;
   box-shadow: 0 0 8px rgba(59, 130, 246, 0.55);
@@ -1375,6 +1394,49 @@ input[type="range"] {
     font-size: 0.74rem;
     padding: 3px 6px;
   }
+
+  .app {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .hero-card {
+    padding: 8px;
+  }
+
+  .karaoke-wrap {
+    padding: 4px;
+  }
+
+  .sg-row-wrap {
+    grid-template-columns: 30px minmax(0, 1fr);
+    gap: 3px;
+  }
+
+  .sg-row-label {
+    font-size: 0.62rem;
+    padding: 1px;
+  }
+
+  .sg-grid {
+    gap: 1px;
+  }
+
+  .k-note {
+    padding: 2px 0;
+    border-radius: 4px;
+  }
+
+  .k-note.is-narrow .k-sol,
+  .k-note.is-narrow .k-lyric {
+    font-size: clamp(0.58rem, 2.5vw, 0.76rem);
+  }
+
+  .k-note.is-tiny .k-sol,
+  .k-note.is-tiny .k-lyric {
+    font-size: clamp(0.54rem, 2.3vw, 0.7rem);
+    letter-spacing: -0.04em;
+  }
 }
 
 /* Large-text mode for older choir members (2 rows, hide D4 pitch codes, high-contrast big text) */
@@ -1411,6 +1473,27 @@ body.large-text-mode .k-lyric {
   font-weight: 800;
   color: #fef08a;
   line-height: 1.15;
+}
+
+@media (max-width: 600px) {
+  body.large-text-mode .sg-row-wrap {
+    grid-template-columns: 36px minmax(0, 1fr);
+  }
+
+  body.large-text-mode .sg-grid {
+    gap: 1px;
+  }
+
+  body.large-text-mode .k-note.is-narrow .k-sol,
+  body.large-text-mode .k-note.is-narrow .k-lyric {
+    font-size: clamp(0.76rem, 3.1vw, 1.05rem);
+  }
+
+  body.large-text-mode .k-note.is-tiny .k-sol,
+  body.large-text-mode .k-note.is-tiny .k-lyric {
+    font-size: clamp(0.68rem, 2.8vw, 0.92rem);
+    letter-spacing: -0.04em;
+  }
 }
 
 body.large-text-mode .score-title {
