@@ -1,57 +1,14 @@
 {
   "songs": [
     {
-      "id": "yb-017-20261217181051",
-      "title": "YB_017 仍然相信祢",
-      "subtitle": "1 聲部 · 48 小節",
-      "defaultBpm": 72,
-      "partsCount": 1,
-      "measuresCount": 48,
-      "file": "library/yb-017-20261217181051.musicxml",
-      "updatedAt": "2026-12-17T18:10:51.321596+00:00",
-      "hidden": true
-    },
-    {
-      "id": "song-20261217041058",
-      "title": "讚美三一上帝",
-      "subtitle": "1 聲部 · 29 小節",
-      "defaultBpm": 68,
-      "partsCount": 1,
-      "measuresCount": 29,
-      "file": "library/song-20261217041058.musicxml",
-      "updatedAt": "2026-12-17T04:57:57.249848+00:00",
-      "hidden": true
-    },
-    {
-      "id": "song-20261217040724",
-      "title": "保守我心",
-      "subtitle": "1 聲部 · 36 小節",
-      "defaultBpm": 64,
-      "partsCount": 1,
-      "measuresCount": 36,
-      "file": "library/song-20261217040724.musicxml",
-      "updatedAt": "2026-12-17T04:07:24.614472+00:00",
-      "hidden": true
-    },
-    {
-      "id": "song-20261216184235",
-      "title": "因祂活著",
+      "id": "full-11-03-20261218014753",
+      "title": "因祂活著(Full)-11.03",
       "subtitle": "4 聲部 · 121 小節",
-      "defaultBpm": 100,
+      "defaultBpm": 72,
       "partsCount": 4,
       "measuresCount": 121,
-      "file": "library/song-20261216184235.musicxml",
-      "updatedAt": "2026-12-17T17:32:37.460488+00:00"
-    },
-    {
-      "id": "song-20261216182845",
-      "title": "神配得尊稱",
-      "subtitle": "4 聲部 · 68 小節",
-      "defaultBpm": 72,
-      "partsCount": 4,
-      "measuresCount": 68,
-      "file": "library/song-20261216182845.musicxml",
-      "updatedAt": "2026-12-17T01:55:04.988512+00:00"
+      "file": "library/full-11-03-20261218014753.musicxml",
+      "updatedAt": "2026-12-18T01:47:53.765949+00:00"
     }
   ]
 }
