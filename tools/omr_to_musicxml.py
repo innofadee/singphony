@@ -26,7 +26,9 @@ from musicxml_utils import (  # noqa: E402
     CHORD_RE,
     KIND_MAP,
     build_harmony_element,
+    load_ocr_rules,
     normalize_chord_text,
+    ocr_similarity_key,
     parse_chord_match,
     repair_chord_ocr,
 )
@@ -1037,6 +1039,8 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
     clarifications = []
     empty_chord_measures = []
     chorded_measures = 0
+    learned_rules = load_ocr_rules()
+    auto_rule_applied = 0
     if len(parts) == 1:
         divisions = 4
         beats = 4
@@ -1090,17 +1094,29 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
                         insert_pos += 1
                     else:
                         s = payload
-                        clarifications.append({
-                            'id': f'clarify-{len(clarifications) + 1}',
-                            'kind': 'chord',
-                            'measureIndex': global_m_idx,
-                            'measureNumber': m_el.get('number') or str(global_m_idx + 1),
-                            'beatOffset': beat_pos,
-                            'ocrText': s['ocrText'],
-                            'confidence': s['confidence'],
-                            'candidates': s['candidates'],
-                            'imageDataUrl': s['imageDataUrl'],
-                        })
+                        sim_key = ocr_similarity_key(s['ocrText'])
+                        learned_chord = learned_rules.get(sim_key) if sim_key else None
+                        learned_match = parse_chord_match(learned_chord) if learned_chord else None
+                        if learned_match:
+                            offset_divs = int(round(beat_pos * divisions))
+                            harm_el = build_harmony_element(learned_match, offset_divs)
+                            m_el.insert(insert_pos, harm_el)
+                            insert_pos += 1
+                            auto_rule_applied += 1
+                            m_chords.append(learned_match)
+                        else:
+                            clarifications.append({
+                                'id': f'clarify-{len(clarifications) + 1}',
+                                'kind': 'chord',
+                                'measureIndex': global_m_idx,
+                                'measureNumber': m_el.get('number') or str(global_m_idx + 1),
+                                'beatOffset': beat_pos,
+                                'ocrText': s['ocrText'],
+                                'similarityKey': sim_key,
+                                'confidence': s['confidence'],
+                                'candidates': s['candidates'],
+                                'imageDataUrl': s['imageDataUrl'],
+                            })
 
                 if m_chords:
                     chorded_measures += 1
@@ -1126,11 +1142,14 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
                     'measureNumber': m_el.get('number') or str(m_idx + 1),
                     'beatOffset': 0,
                     'ocrText': '',
+                    'similarityKey': '',
                     'confidence': 0.0,
                     'candidates': ['C', 'Dm', 'Em', 'F', 'G', 'Am'],
                     'imageDataUrl': snip,
                 })
 
+    if auto_rule_applied > 0:
+        print(f'[OMR] 已依歷史記憶規則自動套用 {auto_rule_applied} 處相似和弦')
     tree.write(out_path, encoding='utf-8', xml_declaration=True)
     return detected_tempo, clarifications
 

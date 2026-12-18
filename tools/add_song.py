@@ -26,7 +26,9 @@ from musicxml_utils import (  # noqa: E402
     git_publish_library,
     load_library_songs,
     normalize_chord_text,
+    ocr_similarity_key,
     parse_chord_match,
+    remember_ocr_decisions,
     save_library_songs,
 )
 from omr_to_musicxml import run_omr_pipeline  # noqa: E402
@@ -162,8 +164,14 @@ def apply_terminal_clarifications(xml_text: str, clarifications: list[dict]) -> 
     if not clarifications:
         return xml_text
     decisions: dict[str, str] = {}
+    session_rules: dict[str, str] = {}
     print(f'\n發現 {len(clarifications)} 處低信心和弦位置（可直接輸入和弦如 Bb、或按 Enter 略過）：')
     for item in clarifications:
+        sim_key = item.get('similarityKey') or ocr_similarity_key(item.get('ocrText', ''))
+        if sim_key and sim_key in session_rules:
+            decisions[item['id']] = session_rules[sim_key]
+            print(f"  第 {item['measureNumber']} 小節 (OCR={item.get('ocrText')!r}) -> 自動套用相似決定 {session_rules[sim_key]}")
+            continue
         cands = item.get('candidates') or []
         hint = f"候選 {cands}" if cands else '無候選'
         ans = input(f"  第 {item['measureNumber']} 小節 (OCR={item.get('ocrText')!r}, {hint}) -> ").strip()
@@ -175,7 +183,21 @@ def apply_terminal_clarifications(xml_text: str, clarifications: list[dict]) -> 
             continue
         decisions[item['id']] = normalized
         print(f'    已套用 {normalized}')
+        if sim_key:
+            same_count = sum(
+                1 for x in clarifications
+                if x['id'] != item['id']
+                and (x.get('similarityKey') or ocr_similarity_key(x.get('ocrText', ''))) == sim_key
+            )
+            if same_count > 0:
+                apply_all = input(f"    發現還有 {same_count} 處相似 OCR ({item.get('ocrText')!r})，是否全部套用 {normalized}？[Y/n] ").strip().lower()
+                if apply_all in ('', 'y', 'yes'):
+                    session_rules[sim_key] = normalized
+            else:
+                session_rules[sim_key] = normalized
 
+    if decisions:
+        remember_ocr_decisions(clarifications, decisions)
     updated, _ = apply_chord_decisions(xml_text, clarifications, decisions)
     return updated
 

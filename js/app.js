@@ -870,11 +870,22 @@ class SingphonyApp {
       if (idx === this.lastActiveMeasureIdx) cell.classList.add('playing');
       if (!m.hasVocal) cell.classList.add('no-vocal');
       if (m.vocalStartPhrase) cell.classList.add('vocal-entry');
+      if (m.repeatForward) cell.classList.add('repeat-start');
+      if (m.repeatBackward) cell.classList.add('repeat-end');
+      if (m.endingLabel) cell.classList.add('has-ending');
+
+      const repeatParts = [];
+      if (m.repeatForward) repeatParts.push('||:');
+      if (m.endingLabel) repeatParts.push(`${m.endingLabel}房`);
+      if (m.passNumber && m.passNumber > 1) repeatParts.push(`第${m.passNumber}次`);
+      if (m.jumpTag) repeatParts.push(m.jumpTag);
+      if (m.repeatBackward) repeatParts.push(':||');
 
       let abBadge = '';
       if (isStart && isEnd) abBadge = '<span class="m-ab-tag">A=B</span>';
       else if (isStart) abBadge = '<span class="m-ab-tag">A起</span>';
       else if (isEnd) abBadge = '<span class="m-ab-tag">B終</span>';
+      else if (repeatParts.length > 0) abBadge = `<span class="m-repeat-tag">${repeatParts.join(' ')}</span>`;
       else if (m.hasTimeChange) abBadge = `<span class="m-ab-tag">${m.beats}/${m.beatType}</span>`;
       else if (m.vocalStartPhrase) abBadge = '<span class="m-entry-tag">🎤 進唱</span>';
 

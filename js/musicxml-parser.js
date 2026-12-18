@@ -138,6 +138,188 @@ function assignSmartPartNames(parts) {
   });
 }
 
+function parseEndingNumbers(raw) {
+  if (!raw) return [];
+  return raw
+    .split(/[,\s]+/)
+    .map((s) => parseInt(s.trim(), 10))
+    .filter((n) => Number.isFinite(n) && n > 0);
+}
+
+function expandRepeatSequence(measureMeta, parts) {
+  const hasAnyRepeat = measureMeta.some(
+    (m) =>
+      m.repeatForward ||
+      m.repeatBackward ||
+      (m.endingNumbers && m.endingNumbers.length > 0) ||
+      m.isDaCapo ||
+      m.isDalSegno ||
+      m.hasSegno ||
+      m.hasCoda ||
+      m.isToCoda ||
+      m.isFine
+  );
+  if (!hasAnyRepeat || measureMeta.length === 0) {
+    return { measures: measureMeta, parts, expanded: false };
+  }
+
+  // Track active ending numbers across contiguous measures (MusicXML ending start..stop)
+  const resolvedEndings = new Array(measureMeta.length).fill(null);
+  let activeEnding = null;
+  for (let i = 0; i < measureMeta.length; i++) {
+    const m = measureMeta[i];
+    if (m.endingStartNumbers.length > 0) {
+      activeEnding = m.endingStartNumbers;
+    }
+    if (activeEnding && activeEnding.length > 0) {
+      resolvedEndings[i] = activeEnding;
+    } else if (m.endingNumbers.length > 0) {
+      resolvedEndings[i] = m.endingNumbers;
+    }
+    if (m.endingStop) {
+      activeEnding = null;
+    }
+  }
+
+  const segnoIdx = measureMeta.findIndex((m) => m.hasSegno);
+  const codaIdx = measureMeta.findIndex((m) => m.hasCoda);
+  const maxSteps = Math.max(512, measureMeta.length * 8);
+
+  const steps = [];
+  let idx = 0;
+  let repeatStartIdx = 0;
+  let voltaPass = 1;
+  let didGlobalJump = false;
+  const backwardCounts = new Map();
+
+  while (idx >= 0 && idx < measureMeta.length && steps.length < maxSteps) {
+    const m = measureMeta[idx];
+    if (m.repeatForward) {
+      if (repeatStartIdx !== idx) {
+        repeatStartIdx = idx;
+        voltaPass = 1;
+      }
+    }
+
+    const endingNums = resolvedEndings[idx];
+    if (!didGlobalJump && endingNums && endingNums.length > 0 && !endingNums.includes(voltaPass)) {
+      // Skip measures belonging to a different volta pass
+      let nextIdx = idx + 1;
+      while (nextIdx < measureMeta.length) {
+        const nextEnding = resolvedEndings[nextIdx];
+        if (!nextEnding || nextEnding.length === 0 || nextEnding.includes(voltaPass)) break;
+        nextIdx += 1;
+      }
+      idx = nextIdx;
+      continue;
+    }
+
+    steps.push({
+      sourceIndex: idx,
+      passNumber: voltaPass,
+      endingLabel: endingNums && endingNums.length > 0 ? endingNums.join(',') + '.' : '',
+    });
+
+    if (didGlobalJump && m.isFine) {
+      break;
+    }
+    if (didGlobalJump && m.isToCoda && codaIdx >= 0 && codaIdx > idx) {
+      idx = codaIdx;
+      continue;
+    }
+
+    if (!didGlobalJump && m.repeatBackward) {
+      const doneTimes = (backwardCounts.get(idx) || 0) + 1;
+      const targetTimes = Math.max(2, m.repeatTimes || 2);
+      if (doneTimes < targetTimes) {
+        backwardCounts.set(idx, doneTimes);
+        voltaPass = doneTimes + 1;
+        idx = repeatStartIdx;
+        continue;
+      }
+      voltaPass = 1;
+    }
+
+    if (!didGlobalJump && m.isDaCapo) {
+      didGlobalJump = true;
+      voltaPass = 1;
+      idx = 0;
+      continue;
+    }
+    if (!didGlobalJump && m.isDalSegno && segnoIdx >= 0) {
+      didGlobalJump = true;
+      voltaPass = 1;
+      idx = segnoIdx;
+      continue;
+    }
+
+    idx += 1;
+  }
+
+  if (steps.length === 0) {
+    return { measures: measureMeta, parts, expanded: false };
+  }
+
+  const visitCounts = new Map();
+  steps.forEach((s) => visitCounts.set(s.sourceIndex, (visitCounts.get(s.sourceIndex) || 0) + 1));
+
+  const seenPass = new Map();
+  let runningBeat = 0;
+  const expandedMeasures = steps.map((step, expIdx) => {
+    const orig = measureMeta[step.sourceIndex];
+    const occ = (seenPass.get(step.sourceIndex) || 0) + 1;
+    seenPass.set(step.sourceIndex, occ);
+    const totalOcc = visitCounts.get(step.sourceIndex) || 1;
+    const dur = orig.durationBeats > 0 ? orig.durationBeats : orig.beats * (4 / orig.beatType);
+    const cloned = {
+      ...orig,
+      index: expIdx,
+      sourceIndex: step.sourceIndex,
+      startBeat: runningBeat,
+      durationBeats: dur,
+      chords: orig.chords.map((c) => ({ ...c })),
+      chord: orig.chord ? { ...orig.chord } : null,
+      passNumber: totalOcc > 1 ? occ : null,
+      endingLabel: step.endingLabel || '',
+      hasVocal: false,
+      vocalStartPhrase: false,
+      firstVocalMidi: null,
+      lyricSnippet: '',
+    };
+    runningBeat += dur;
+    return cloned;
+  });
+
+  const expandedParts = parts.map((part) => {
+    const notesByMeasure = new Map();
+    part.notes.forEach((n) => {
+      if (!notesByMeasure.has(n.measureIndex)) notesByMeasure.set(n.measureIndex, []);
+      notesByMeasure.get(n.measureIndex).push(n);
+    });
+    const nextNotes = [];
+    expandedMeasures.forEach((expM, expIdx) => {
+      const origM = measureMeta[expM.sourceIndex];
+      const deltaBeat = expM.startBeat - origM.startBeat;
+      const srcNotes = notesByMeasure.get(expM.sourceIndex) || [];
+      srcNotes.forEach((n) => {
+        nextNotes.push({
+          ...n,
+          startBeat: n.startBeat + deltaBeat,
+          measureIndex: expIdx,
+        });
+      });
+    });
+    return { ...part, notes: nextNotes };
+  });
+
+  return {
+    measures: expandedMeasures,
+    parts: expandedParts,
+    expanded: expandedMeasures.length !== measureMeta.length || steps.some((s, i) => s.sourceIndex !== i),
+    totalBeats: runningBeat,
+  };
+}
+
 export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
   const parser = new DOMParser();
   const doc = parser.parseFromString(xmlText, 'application/xml');
@@ -201,6 +383,19 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
           vocalStartPhrase: false,
           firstVocalMidi: null,
           hasTimeChange: false,
+          repeatForward: false,
+          repeatBackward: false,
+          repeatTimes: 2,
+          endingStartNumbers: [],
+          endingNumbers: [],
+          endingStop: false,
+          isDaCapo: false,
+          isDalSegno: false,
+          hasSegno: false,
+          hasCoda: false,
+          isToCoda: false,
+          isFine: false,
+          jumpTag: '',
         };
       }
 
@@ -262,11 +457,118 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
         } else if (child.tagName === 'backup') {
           const dur = parseFloat(child.querySelector('duration')?.textContent || '0') || 0;
           cursor = Math.max(0, cursor - dur / divisions);
-        } else if (child.tagName === 'direction' && !measureMeta[mIdx].section) {
-          const reh = child.querySelector('rehearsal')?.textContent?.trim();
-          const words = child.querySelector('words')?.textContent?.trim();
-          const sec = reh || (words && /^(intro|verse|chorus|pre-?chorus|bridge|coda|outro|ending|主歌|副歌|前奏|間奏|尾奏|[A-Z]\d?)\b/i.test(words) ? words : '');
-          if (sec) measureMeta[mIdx].section = sec.slice(0, 14);
+        } else if (child.tagName === 'barline') {
+          const rep = child.querySelector('repeat');
+          if (rep) {
+            const dir = (rep.getAttribute('direction') || '').toLowerCase();
+            if (dir === 'forward') {
+              measureMeta[mIdx].repeatForward = true;
+            } else if (dir === 'backward') {
+              measureMeta[mIdx].repeatBackward = true;
+              const timesAttr = parseInt(rep.getAttribute('times') || '2', 10);
+              if (Number.isFinite(timesAttr) && timesAttr >= 2) {
+                measureMeta[mIdx].repeatTimes = Math.max(measureMeta[mIdx].repeatTimes, timesAttr);
+              }
+            }
+          }
+          const ending = child.querySelector('ending');
+          if (ending) {
+            const endType = (ending.getAttribute('type') || '').toLowerCase();
+            const nums = parseEndingNumbers(ending.getAttribute('number'));
+            if (endType === 'start' && nums.length > 0) {
+              measureMeta[mIdx].endingStartNumbers = nums;
+              measureMeta[mIdx].endingNumbers = nums;
+            } else if (endType === 'stop' || endType === 'discontinue') {
+              measureMeta[mIdx].endingStop = true;
+              if (nums.length > 0 && measureMeta[mIdx].endingNumbers.length === 0) {
+                measureMeta[mIdx].endingNumbers = nums;
+              }
+            }
+          }
+        } else if (child.tagName === 'sound') {
+          if (child.getAttribute('dacapo') === 'yes') {
+            measureMeta[mIdx].isDaCapo = true;
+            measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || 'D.C.';
+          }
+          if (child.getAttribute('dalsegno')) {
+            measureMeta[mIdx].isDalSegno = true;
+            measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || 'D.S.';
+          }
+          if (child.getAttribute('segno')) {
+            measureMeta[mIdx].hasSegno = true;
+            measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || '𝄋';
+          }
+          if (child.getAttribute('coda')) {
+            measureMeta[mIdx].hasCoda = true;
+            measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || '⌖';
+          }
+          if (child.getAttribute('tocoda')) {
+            measureMeta[mIdx].isToCoda = true;
+            measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || 'To ⌖';
+          }
+          if (child.getAttribute('fine') === 'yes') {
+            measureMeta[mIdx].isFine = true;
+            measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || 'Fine';
+          }
+        } else if (child.tagName === 'direction') {
+          const dt = child.querySelector('direction-type');
+          if (dt?.querySelector('segno')) {
+            measureMeta[mIdx].hasSegno = true;
+            measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || '𝄋';
+          }
+          if (dt?.querySelector('coda')) {
+            measureMeta[mIdx].hasCoda = true;
+            measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || '⌖';
+          }
+          const dirSound = child.querySelector('sound');
+          if (dirSound) {
+            if (dirSound.getAttribute('dacapo') === 'yes') {
+              measureMeta[mIdx].isDaCapo = true;
+              measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || 'D.C.';
+            }
+            if (dirSound.getAttribute('dalsegno')) {
+              measureMeta[mIdx].isDalSegno = true;
+              measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || 'D.S.';
+            }
+            if (dirSound.getAttribute('segno')) {
+              measureMeta[mIdx].hasSegno = true;
+              measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || '𝄋';
+            }
+            if (dirSound.getAttribute('coda')) {
+              measureMeta[mIdx].hasCoda = true;
+              measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || '⌖';
+            }
+            if (dirSound.getAttribute('tocoda')) {
+              measureMeta[mIdx].isToCoda = true;
+              measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || 'To ⌖';
+            }
+            if (dirSound.getAttribute('fine') === 'yes') {
+              measureMeta[mIdx].isFine = true;
+              measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || 'Fine';
+            }
+          }
+          const words = child.querySelector('words')?.textContent?.trim() || '';
+          if (/\bD\.?\s*C\.?\b/i.test(words)) {
+            measureMeta[mIdx].isDaCapo = true;
+            measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || 'D.C.';
+          }
+          if (/\bD\.?\s*S\.?\b/i.test(words)) {
+            measureMeta[mIdx].isDalSegno = true;
+            measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || 'D.S.';
+          }
+          if (/\bto\s*coda\b/i.test(words)) {
+            measureMeta[mIdx].isToCoda = true;
+            measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || 'To ⌖';
+          }
+          if (/\bfine\b/i.test(words)) {
+            measureMeta[mIdx].isFine = true;
+            measureMeta[mIdx].jumpTag = measureMeta[mIdx].jumpTag || 'Fine';
+          }
+          if (!measureMeta[mIdx].section) {
+            const reh = child.querySelector('rehearsal')?.textContent?.trim();
+            const sec = reh || (words && /^(intro|verse|chorus|pre-?chorus|bridge|coda|outro|ending|主歌|副歌|前奏|間奏|尾奏|[A-Z]\d?)\b/i.test(words) ? words : '');
+            if (sec) measureMeta[mIdx].section = sec.slice(0, 14);
+          }
         } else if (child.tagName === 'harmony') {
           const parsedChord = parseHarmonyNode(child, keyFifths < 0);
           if (parsedChord) {
@@ -437,15 +739,21 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
 
   assignSmartPartNames(parts);
 
+  const origMeasuresCount = measureMeta.length;
+  const repeatExpansion = expandRepeatSequence(measureMeta, parts);
+  const finalMeasures = repeatExpansion.measures;
+  const finalParts = repeatExpansion.parts;
+  const finalTotalBeats = repeatExpansion.expanded ? repeatExpansion.totalBeats : runningBeat;
+
   // Build per-measure singing reference cues (vocal entry, single-part lyric snippet)
-  const vocalParts = parts.filter((p) => p.role === 'vocal');
-  const guideParts = vocalParts.length > 0 ? vocalParts : parts;
+  const vocalParts = finalParts.filter((p) => p.role === 'vocal');
+  const guideParts = vocalParts.length > 0 ? vocalParts : finalParts;
   guideParts.forEach((part) => {
     const measuresWithLyricsBefore = new Set(
-      measureMeta.filter((m) => m.lyricSnippet.length > 0).map((m) => m.index)
+      finalMeasures.filter((m) => m.lyricSnippet.length > 0).map((m) => m.index)
     );
     part.notes.forEach((n) => {
-      const m = measureMeta[n.measureIndex];
+      const m = finalMeasures[n.measureIndex];
       if (!m) return;
       m.hasVocal = true;
       if (m.firstVocalMidi === null) m.firstVocalMidi = n.midi;
@@ -456,7 +764,7 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
   });
 
   const leadVocal = vocalParts[0] || null;
-  const leadHasVocal = new Array(measureMeta.length).fill(false);
+  const leadHasVocal = new Array(finalMeasures.length).fill(false);
   if (leadVocal) {
     leadVocal.notes.forEach((n) => {
       if (n.measureIndex >= 0 && n.measureIndex < leadHasVocal.length) {
@@ -466,28 +774,31 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
   }
 
   let leadSilenceRun = 0;
-  for (let i = 0; i < measureMeta.length; i++) {
-    const prevHasVocal = i > 0 ? measureMeta[i - 1].hasVocal : false;
+  for (let i = 0; i < finalMeasures.length; i++) {
+    const prevHasVocal = i > 0 ? finalMeasures[i - 1].hasVocal : false;
     const leadEnter =
       leadVocal &&
       vocalParts.length > 1 &&
       leadHasVocal[i] &&
       leadSilenceRun >= 2;
-    if ((measureMeta[i].hasVocal && !prevHasVocal) || leadEnter) {
-      measureMeta[i].vocalStartPhrase = true;
+    if ((finalMeasures[i].hasVocal && !prevHasVocal) || leadEnter) {
+      finalMeasures[i].vocalStartPhrase = true;
     }
     leadSilenceRun = leadHasVocal[i] ? 0 : leadSilenceRun + 1;
   }
 
-  const firstM = measureMeta[0] || { keyFifths: 0, keyMode: 'major' };
+  const firstM = finalMeasures[0] || { keyFifths: 0, keyMode: 'major' };
+  const subtitle = repeatExpansion.expanded
+    ? `${finalParts.length} 聲部 · ${finalMeasures.length} 小節（含反覆，原 ${origMeasuresCount} 小節）`
+    : `${finalParts.length} 聲部 · ${finalMeasures.length} 小節`;
   return {
     title: workTitle,
-    subtitle: `${parts.length} 聲部 · ${measureMeta.length} 小節`,
+    subtitle,
     defaultBpm: globalDefaultBpm || 72,
     keyFifths: firstM.keyFifths,
     keyMode: firstM.keyMode,
-    totalBeats: runningBeat,
-    measures: measureMeta,
-    parts,
+    totalBeats: finalTotalBeats,
+    measures: finalMeasures,
+    parts: finalParts,
   };
 }

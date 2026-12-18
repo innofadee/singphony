@@ -19,6 +19,8 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
+from musicxml_utils import ocr_similarity_key, remember_ocr_decisions
+
 HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -343,6 +345,14 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         app.appendChild(okCard);
       }
 
+      const simCounts = {};
+      const simControllers = {};
+      PAYLOAD.clarifications.forEach((item) => {
+        const sk = item.similarityKey || '';
+        if (sk) simCounts[sk] = (simCounts[sk] || 0) + 1;
+      });
+      let rememberRules = true;
+
       PAYLOAD.clarifications.forEach((item, idx) => {
         const card = document.createElement('div');
         card.className = 'card';
@@ -357,6 +367,14 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         ocrPill.textContent = `OCR：${item.ocrText ? item.ocrText : '空白 / 未偵測'}`;
         itemHead.appendChild(badge);
         itemHead.appendChild(ocrPill);
+        const simKey = item.similarityKey || '';
+        const simTotal = simKey ? (simCounts[simKey] || 1) : 1;
+        if (simTotal > 1) {
+          const simPill = document.createElement('span');
+          simPill.className = 'ocr-pill';
+          simPill.textContent = `相似項 ×${simTotal}`;
+          itemHead.appendChild(simPill);
+        }
         card.appendChild(itemHead);
 
         if (item.imageDataUrl) {
@@ -412,12 +430,55 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           btns.forEach((b) => b.classList.toggle('active', b.textContent === cur));
         }
 
+        if (simKey) {
+          if (!simControllers[simKey]) simControllers[simKey] = [];
+          simControllers[simKey].push({
+            id: item.id,
+            setVal: (v) => {
+              decisions[item.id] = v;
+              input.value = v;
+              syncButtons();
+            },
+          });
+        }
+
         if (btns.length > 0) card.appendChild(cands);
         inputRow.appendChild(input);
+        if (simTotal > 1) {
+          const applySimBtn = document.createElement('button');
+          applySimBtn.type = 'button';
+          applySimBtn.className = 'btn btn-ghost';
+          applySimBtn.textContent = `套用到全部相似項 (${simTotal})`;
+          applySimBtn.addEventListener('click', () => {
+            const val = (decisions[item.id] || input.value || '').trim();
+            (simControllers[simKey] || []).forEach((ctrl) => ctrl.setVal(val));
+          });
+          inputRow.appendChild(applySimBtn);
+        }
         inputRow.appendChild(clearBtn);
         card.appendChild(inputRow);
         app.appendChild(card);
       });
+
+      if (PAYLOAD.clarifications.some((item) => Boolean(item.similarityKey))) {
+        const ruleCard = document.createElement('div');
+        ruleCard.className = 'card';
+        const ruleLabel = document.createElement('label');
+        ruleLabel.style.display = 'flex';
+        ruleLabel.style.alignItems = 'center';
+        ruleLabel.style.gap = '8px';
+        ruleLabel.style.cursor = 'pointer';
+        ruleLabel.style.fontSize = '0.9rem';
+        const ruleChk = document.createElement('input');
+        ruleChk.type = 'checkbox';
+        ruleChk.checked = true;
+        ruleChk.addEventListener('change', () => { rememberRules = ruleChk.checked; });
+        const ruleText = document.createElement('span');
+        ruleText.textContent = '記住本次 OCR 修正規則，下次匯入相似項目時自動套用';
+        ruleLabel.append(ruleChk, ruleText);
+        ruleCard.appendChild(ruleLabel);
+        app.appendChild(ruleCard);
+      }
 
       const errEl = document.createElement('div');
       errEl.className = 'error-msg';
@@ -486,6 +547,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
               action,
               hidden: chosenHidden,
               replace: replaceExisting,
+              rememberRules,
             }),
           });
           const data = await res.json();
@@ -569,6 +631,7 @@ def run_visual_confirmation(
                 'id': item['id'],
                 'measureNumber': item.get('measureNumber', ''),
                 'ocrText': item.get('ocrText', ''),
+                'similarityKey': item.get('similarityKey') or ocr_similarity_key(item.get('ocrText', '')),
                 'candidates': item.get('candidates') or [],
                 'imageDataUrl': item.get('imageDataUrl') or '',
             }
@@ -619,6 +682,8 @@ def run_visual_confirmation(
             title_val = str(data.get('title') or '').strip()
             result['decisions'] = cleaned
             result['title'] = title_val or None
+            if data.get('rememberRules', True) and cleaned:
+                remember_ocr_decisions(clarifications, cleaned)
             message = '您可以關閉此分頁，返回終端機完成曲庫儲存與推送。'
             if on_submit is not None:
                 try:

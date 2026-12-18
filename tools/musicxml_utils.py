@@ -321,3 +321,64 @@ def repair_chord_ocr(raw: str) -> list[str]:
             for tail_fix in ([tail] if not tail else [tail, tail.replace('6', 'b').replace('8', 'B')]):
                 push(f'{root_letter}{acc}{q}' + (f'/{tail_fix}' if tail_fix else ''))
     return out
+
+
+DEFAULT_OCR_RULES_PATH = Path(__file__).resolve().parent / 'ocr_rules.json'
+
+
+def ocr_similarity_key(ocr_text: str) -> str:
+    """Normalize an OCR snippet into a stable key for grouping similar ambiguities."""
+    raw = (ocr_text or '').strip()
+    if not raw:
+        return ''
+    cleaned = raw.replace('♭', 'b').replace('♯', '#').replace('／', '/')
+    return re.sub(r'[\s_.,;:`\'’]+', '', cleaned)
+
+
+def load_ocr_rules(rules_path: Path = DEFAULT_OCR_RULES_PATH) -> dict[str, str]:
+    if not rules_path.exists():
+        return {}
+    try:
+        data = json.loads(rules_path.read_text(encoding='utf-8'))
+        if isinstance(data, dict):
+            return {
+                str(k): str(v)
+                for k, v in data.items()
+                if isinstance(k, str) and k and isinstance(v, str) and v
+            }
+    except Exception:
+        pass
+    return {}
+
+
+def save_ocr_rules(rules: dict[str, str], rules_path: Path = DEFAULT_OCR_RULES_PATH) -> None:
+    if not rules:
+        return
+    rules_path.parent.mkdir(parents=True, exist_ok=True)
+    rules_path.write_text(json.dumps(rules, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+
+def remember_ocr_decisions(
+    clarifications: list[dict],
+    decisions: dict[str, str],
+    rules_path: Path = DEFAULT_OCR_RULES_PATH,
+) -> int:
+    """Persist non-empty OCR -> chord corrections for future score imports."""
+    if not clarifications or not decisions:
+        return 0
+    rules = load_ocr_rules(rules_path)
+    added = 0
+    for item in clarifications:
+        chord = (decisions.get(item.get('id', '')) or '').strip()
+        if not chord or not CHORD_RE.match(normalize_chord_text(chord)):
+            continue
+        sim_key = item.get('similarityKey') or ocr_similarity_key(item.get('ocrText', ''))
+        if not sim_key:
+            continue
+        norm_chord = normalize_chord_text(chord)
+        if rules.get(sim_key) != norm_chord:
+            rules[sim_key] = norm_chord
+            added += 1
+    if added > 0:
+        save_ocr_rules(rules, rules_path)
+    return added
