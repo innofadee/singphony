@@ -1,6 +1,17 @@
 {
   "songs": [
     {
+      "id": "song-20261218030705",
+      "title": "仍然相信祢",
+      "subtitle": "1 聲部 · 48 小節",
+      "defaultBpm": 72,
+      "partsCount": 1,
+      "measuresCount": 48,
+      "file": "library/song-20261218030705.musicxml",
+      "updatedAt": "2026-12-18T03:07:05.073750+00:00",
+      "hidden": true
+    },
+    {
       "id": "song-20261218030449",
       "title": "神配得尊稱",
       "subtitle": "4 聲部 · 68 小節",
