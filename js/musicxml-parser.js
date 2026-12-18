@@ -250,7 +250,16 @@ function expandRepeatSequence(measureMeta, parts) {
         passByRepeatStart.set(repeatStartIdx, Math.max(voltaPass, ...endingNums) + 1);
       }
       voltaPass = 1;
-      idx = 0;
+      const m0 = measureMeta[0];
+      const m0Nominal = m0 ? m0.beats * (4 / (m0.beatType || 4)) : 4;
+      const isM0Pickup = Boolean(m0 && (m0.number === '0' || m0.durationBeats < m0Nominal - 0.1));
+      const m0Lyrics = (m0?.lastNotesLyrics || '').trim();
+      const skipPickup =
+        isM0Pickup &&
+        measureMeta.length > 1 &&
+        m0Lyrics.length > 0 &&
+        (m.lastNotesLyrics || '').endsWith(m0Lyrics);
+      idx = skipPickup ? 1 : 0;
       continue;
     }
     if (!didGlobalJump && m.isDalSegno && segnoIdx >= 0) {
@@ -393,6 +402,7 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
           vocalStartPhrase: false,
           firstVocalMidi: null,
           hasTimeChange: false,
+          lastNotesLyrics: '',
           repeatForward: false,
           repeatBackward: false,
           repeatTimes: 2,
@@ -689,7 +699,12 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
         if (midi < 0 || midi > 127) return;
 
         const lyricText = child.querySelector('lyric > text')?.textContent?.trim() || '';
-        if (lyricText) hasLyrics = true;
+        if (lyricText) {
+          hasLyrics = true;
+          if (measureMeta[mIdx] && pIdx === 0) {
+            measureMeta[mIdx].lastNotesLyrics += lyricText;
+          }
+        }
 
         // Melisma: pitched note without its own syllable that arrives inside an open slur (e.g. 生 sung on G~E)
         const slurTypes = Array.from(child.querySelectorAll('notations > slur')).map((e) => e.getAttribute('type'));
