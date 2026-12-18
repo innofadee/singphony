@@ -2012,3 +2012,45 @@ body.large-text-mode .btn-play {
 :root[data-theme="light"] .launch-splash-hint {
   color: #64748b;
 }
+
+/* Light theme: elements that kept dark-theme pastel colors and were hard to read on white */
+:root[data-theme="light"] .guide-lyric {
+  color: #7c2d12;
+  background: rgba(217, 119, 6, 0.12);
+  border: 1px solid rgba(217, 119, 6, 0.3);
+}
+
+:root[data-theme="light"] .countin-pill {
+  color: #92400e;
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(217, 119, 6, 0.5);
+}
+
+:root[data-theme="light"] .song-picker-btn:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+:root[data-theme="light"] .k-note {
+  border-color: rgba(37, 99, 235, 0.38);
+}
+
+:root[data-theme="light"] .k-note .k-pitch {
+  color: #475569;
+}
+
+:root[data-theme="light"] .k-note.is-past {
+  opacity: 0.62;
+}
+
+:root[data-theme="light"] .k-note.is-active {
+  border-color: #1d4ed8;
+  box-shadow: 0 0 8px rgba(37, 99, 235, 0.45);
+}
+
+:root[data-theme="light"] .k-note.is-active .k-pitch {
+  color: #dbeafe;
+}
+
+:root[data-theme="light"] .k-note.is-active .k-sol {
+  color: #ffffff;
+}

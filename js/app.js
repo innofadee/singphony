@@ -1353,7 +1353,7 @@ class SingphonyApp {
           ? seg.note.lyric
             ? `～${seg.note.lyric}`
             : '～'
-          : seg.note.lyric || '·';
+          : seg.note.lyric || (seg.note.melisma ? '～' : '·');
         btn.appendChild(lyrEl);
       }
 

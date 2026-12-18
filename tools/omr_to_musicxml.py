@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 from rapidocr import RapidOCR
 
+import pdf_text  # noqa: E402
 from musicxml_utils import (  # noqa: E402
     CHORD_RE,
     KIND_MAP,
@@ -535,10 +536,11 @@ def extract_page_cjk_items(ocr: RapidOCR, img: np.ndarray) -> list[tuple[float, 
     return items
 
 
-def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs):
+def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs, text_lyrics=None):
+    """text_lyrics: optional per-staff [(x_px, syllable)] taken from the PDF text layer (exact; skips lyric OCR)."""
     h, w = img.shape[:2]
     tempo = None
-    page_cjk_items = extract_page_cjk_items(ocr, img)
+    page_cjk_items = extract_page_cjk_items(ocr, img) if text_lyrics is None else []
 
     top_strip = img[0 : int(h * 0.25), 0:w]
     res_top = ocr(top_strip)
@@ -696,7 +698,10 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs):
         staff_chords.append(chords)
         staff_suspects.append(suspects)
         next_y1 = staffs[idx + 1][1] if idx + 1 < len(staffs) else None
-        staff_lyrics.append(extract_staff_lyrics(ocr, img, x1, y1, x2, y2, next_y1, page_cjk_items))
+        if text_lyrics is not None:
+            staff_lyrics.append(list(text_lyrics[idx]) if idx < len(text_lyrics) else [])
+        else:
+            staff_lyrics.append(extract_staff_lyrics(ocr, img, x1, y1, x2, y2, next_y1, page_cjk_items))
 
     return tempo, staff_chords, staff_suspects, staff_lyrics
 
@@ -785,11 +790,13 @@ def inject_lyrics_for_measure(
         if n.find('rest') is not None:
             in_local_slur = False
             continue
-        slur_types = {s.get('type') for s in n.findall('notations/slur')}
-        is_slur_stop = in_local_slur and ('stop' in slur_types) and ('start' not in slur_types)
-        if 'start' in slur_types and 'stop' not in slur_types:
+        slur_types = [s.get('type') for s in n.findall('notations/slur')]
+        # continuation = note ENTERED while a slur is open (G~E: E is a melisma note, even if it also starts a new slur)
+        is_slur_stop = in_local_slur
+        depth_change = slur_types.count('start') - slur_types.count('stop')
+        if depth_change > 0:
             in_local_slur = True
-        elif 'stop' in slur_types:
+        elif depth_change < 0 or (slur_types.count('stop') and not slur_types.count('start')):
             in_local_slur = False
         tie_types = {t.get('type') for t in n.findall('tie')}
         if 'stop' in tie_types:
@@ -798,6 +805,10 @@ def inject_lyrics_for_measure(
             continue
         melody_notes.append((n, note_start, is_slur_stop))
 
+    # Syllables belong on slur STARTS; slur continuations only get one when syllables outnumber the other notes
+    head_notes = [mn for mn in melody_notes if not mn[2]]
+    if head_notes and len(head_notes) >= len(items):
+        melody_notes = head_notes
     n_cnt = len(melody_notes)
     k_cnt = len(items)
     if n_cnt == 0 or k_cnt == 0:
@@ -855,7 +866,9 @@ def cluster_page_staffs(staff_entries: list[tuple], sys_count: int, staves_per_s
         return []
     if len(staff_entries) == sys_count * staves_per_sys:
         return [staff_entries[i * staves_per_sys : (i + 1) * staves_per_sys] for i in range(sys_count)]
-    if sys_count == 1 or len(staff_entries) <= sys_count:
+    if sys_count == 1:
+        return [list(staff_entries)]
+    if len(staff_entries) <= sys_count:
         return [staff_entries[i : i + 1] for i in range(min(sys_count, len(staff_entries)))]
 
     gaps = [
@@ -1122,6 +1135,112 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
     return detected_tempo, clarifications
 
 
+def measure_span_divs(m_el: ET.Element, divisions: int) -> int:
+    """Length (in divisions) of the longest voice/staff stream of a measure (handles backup/forward)."""
+    cur = mx = 0
+    for e in m_el:
+        if e.tag == 'note':
+            if e.find('chord') is None:
+                cur += int(float(e.findtext('duration') or '0'))
+        elif e.tag == 'backup':
+            cur -= int(float(e.findtext('duration') or '0'))
+        elif e.tag == 'forward':
+            cur += int(float(e.findtext('duration') or '0'))
+        mx = max(mx, cur)
+    return mx
+
+
+def renumber_pickup(parts: list[ET.Element]) -> bool:
+    """Engraved scores do not count an incomplete first bar (anacrusis): the first FULL bar is 1.
+    Mark such a first measure as number 0 / implicit and renumber the rest, so the app's M-numbers
+    match the printed bar numbers. Returns True when a pickup was found."""
+    if not parts:
+        return False
+    first = parts[0].find('measure')
+    if first is None:
+        return False
+    ratios = []
+    for p in parts:
+        m0 = p.find('measure')
+        if m0 is None:
+            continue
+        div = int(float(m0.findtext('attributes/divisions') or '1'))
+        beats = int(float(parts[0].find('measure').findtext('attributes/time/beats') or '4'))
+        beat_type = int(float(parts[0].find('measure').findtext('attributes/time/beat-type') or '4'))
+        full = div * beats * 4 / beat_type
+        ratios.append(measure_span_divs(m0, div) / full)
+    span = max(ratios) if ratios else 1.0
+    full = 1
+    if span >= 0.9 or span <= 0:
+        return False
+    for p in parts:
+        for i, m in enumerate(p.findall('measure')):
+            m.set('number', str(i))
+            if i == 0:
+                m.set('implicit', 'yes')
+    print(f'[OMR] 偵測到弱起小節（{span:.2f} 小節長）→ 標為 M0，其後小節號與印刷譜一致')
+    return True
+
+
+def check_system_labels(parts: list[ET.Element], printed_labels: list[tuple[int, list[int]]]) -> list[str]:
+    """Compare the bar numbers printed above each system with the number of the first measure that
+    the OMR placed at the start of the corresponding system."""
+    warns: list[str] = []
+    if not parts or not printed_labels:
+        return warns
+    starts = []
+    for m in parts[0].findall('measure'):
+        pr = m.find('print')
+        if pr is not None and (pr.get('new-system') == 'yes' or pr.get('new-page') == 'yes'):
+            try:
+                starts.append(int(m.get('number')))
+            except (TypeError, ValueError):
+                pass
+    start_set = set(starts)
+    for page_no, labels in printed_labels:
+        for lab in labels:
+            if lab not in start_set:
+                near = min(starts, key=lambda s: abs(s - lab)) if starts else None
+                warns.append(f'第 {page_no} 頁系統起首印刷小節號 {lab}，但辨識結果的系統起點為 {sorted(start_set)}（最接近 {near}）→ 小節數可能多/少辨識')
+    return warns
+
+
+def audit_lyrics_against_text_layer(out_xml_path: Path, page_words, page_infos=None) -> list[str]:
+    """Every lyric syllable printed in the PDF text layer must appear (in order) on exactly one note of
+    the matching vocal part. Reports missing / extra syllables with the measure number."""
+    import difflib
+
+    warns: list[str] = []
+    tree = ET.parse(out_xml_path)
+    root = tree.getroot()
+    parts = root.findall('.//part')
+    vocal = []
+    for p in parts:
+        stv = int(float(p.findtext('.//attributes/staves') or '1'))
+        pid = p.get('id', '')
+        nm = (root.findtext(f'.//score-part[@id="{pid}"]/part-name') or '').lower()
+        if stv < 2 and not re.search(r'(piano|pno|伴奏|鋼琴)', nm):
+            vocal.append(p)
+    exp = pdf_text.lyrics_by_part_label(page_words, lyric_tokens, len(vocal))
+    for k, p in enumerate(vocal):
+        got = []
+        for m in p.findall('measure'):
+            for n in m.findall('note'):
+                t = n.findtext('lyric/text')
+                if t:
+                    got.append((m.get('number'), t))
+        a = [t for _, t in got]
+        sm = difflib.SequenceMatcher(None, a, exp[k], autojunk=False)
+        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+            if tag == 'equal':
+                continue
+            where = got[i1][0] if i1 < len(got) else (got[-1][0] if got else '?')
+            warns.append(
+                f'聲部{k + 1} 約 M{where}: 譜上歌詞 {"".join(exp[k][j1:j2]) or "（無）"} / 寫入結果 {"".join(a[i1:i2]) or "（無）"}'
+            )
+    return warns
+
+
 def run_omr_pipeline(
     input_paths: list[Path],
     out_xml_path: Path,
@@ -1143,6 +1262,7 @@ def run_omr_pipeline(
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         raw_pages = []
+        page_words: list = []  # per raw page: PDF text-layer words (None for non-PDF inputs)
         for idx, p in enumerate(input_paths, start=1):
             if p.suffix.lower() == '.pdf':
                 prefix = tmp_dir / f'raw-{idx:02d}'
@@ -1150,9 +1270,17 @@ def run_omr_pipeline(
                     ['pdftoppm', '-png', '-r', '300', str(p), str(prefix)],
                     check=True,
                 )
-                raw_pages.extend(sorted(tmp_dir.glob(f'raw-{idx:02d}-*.png')))
+                rendered = sorted(tmp_dir.glob(f'raw-{idx:02d}-*.png'))
+                raw_pages.extend(rendered)
+                words_by_page = pdf_text.read_pdf_words(p)
+                if pdf_text.has_text_layer(words_by_page) and len(words_by_page) == len(rendered):
+                    print(f'[OMR] {p.name}: 偵測到 PDF 文字層，歌詞/小節號直接讀取（不使用 OCR）')
+                    page_words.extend(words_by_page)
+                else:
+                    page_words.extend([None] * len(rendered))
             else:
                 raw_pages.append(p)
+                page_words.append(None)
 
         if not raw_pages:
             raise RuntimeError('找不到可辨識的頁面影像')
@@ -1165,6 +1293,7 @@ def run_omr_pipeline(
 
         page_infos = []
         page_xmls = []
+        printed_labels: list[tuple[int, list[int]]] = []
         for idx, cp in enumerate(clean_pages):
             proc = subprocess.run(
                 [str(homr_bin), str(cp), '--write-staff-positions', *(['--no-title'] if page_xmls else [])],
@@ -1193,7 +1322,17 @@ def run_omr_pipeline(
                 raw_gray = cv2.cvtColor(raw_img, cv2.COLOR_BGR2GRAY)
 
             page_xmls.append(page_xml)
-            tempo, chords_list, suspects_list, lyrics_list = extract_tempo_and_chords(ocr, raw_img, staffs)
+            words = page_words[idx] if idx < len(page_words) else None
+            text_lyrics = (
+                pdf_text.lyrics_per_staff(words, staffs, lyric_tokens) if words is not None else None
+            )
+            if words is not None:
+                labels = pdf_text.system_number_labels(words, staffs)
+                if labels:
+                    printed_labels.append((len(page_xmls), labels))
+            tempo, chords_list, suspects_list, lyrics_list = extract_tempo_and_chords(
+                ocr, raw_img, staffs, text_lyrics
+            )
             page_infos.append((tempo, raw_gray, staffs, chords_list, suspects_list, lyrics_list))
 
         if not page_xmls:
@@ -1227,11 +1366,17 @@ def run_omr_pipeline(
                     base_part.append(m_el)
             next_num += ex_count
 
+        has_pickup = renumber_pickup(base_parts)
         merged_xml = tmp_dir / 'merged.musicxml'
         base_tree.write(merged_xml, encoding='utf-8', xml_declaration=True)
         detected_tempo, clarifications = inject_enhancements(
             merged_xml, page_infos, page_measure_counts, out_xml_path
         )
+        for w in check_system_labels(base_parts, printed_labels):
+            print(f'[OMR][小節號檢查] {w}')
+        if any(w is not None for w in page_words):
+            for w in audit_lyrics_against_text_layer(out_xml_path, page_words, page_infos):
+                print(f'[OMR][歌詞檢查] {w}')
         title = base_root.findtext('.//work/work-title') or input_paths[0].stem
         return {
             'musicxml': out_xml_path.read_text(encoding='utf-8'),

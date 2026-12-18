@@ -310,6 +310,7 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
     let clefSign = 'G';
     let clefOctaveChange = 0;
     let hasLyrics = false;
+    let slurDepth = 0; // open slurs: notes entered while a slur is open are melisma continuations of the previous syllable
     let hasPolyphony = false;
     const notes = [];
     const activeTies = new Map(); // midi -> note object
@@ -358,7 +359,10 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
           cursor += durBeats;
         }
 
-        if (child.querySelector('rest')) return;
+        if (child.querySelector('rest')) {
+          slurDepth = 0;
+          return;
+        }
         if (child.querySelector('grace')) return;
 
         const pitchEl = child.querySelector('pitch');
@@ -374,6 +378,17 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
 
         const lyricText = child.querySelector('lyric > text')?.textContent?.trim() || '';
         if (lyricText) hasLyrics = true;
+
+        // Melisma: pitched note without its own syllable that arrives inside an open slur (e.g. 生 sung on G~E)
+        const slurTypes = Array.from(child.querySelectorAll('notations > slur')).map((e) => e.getAttribute('type'));
+        const enteredInSlur = slurDepth > 0;
+        slurTypes.forEach((ty) => {
+          if (ty === 'stop') slurDepth = Math.max(0, slurDepth - 1);
+        });
+        slurTypes.forEach((ty) => {
+          if (ty === 'start') slurDepth += 1;
+        });
+        const isMelisma = !lyricText && enteredInSlur;
 
         const tieEls = Array.from(child.querySelectorAll('tie, notations > tied'));
         const hasTieStop = tieEls.some((t) => t.getAttribute('type') === 'stop');
@@ -394,6 +409,7 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
           durationBeats: Math.max(0.05, durBeats),
           velocity: 0.85,
           lyric: lyricText || undefined,
+          melisma: isMelisma || undefined,
           measureIndex: mIdx,
         };
         notes.push(noteObj);
