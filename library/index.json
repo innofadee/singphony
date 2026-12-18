@@ -2,13 +2,13 @@
   "songs": [
     {
       "id": "full-11-03-20261218014753",
-      "title": "因祂活著(Full)-11.03",
+      "title": "因祂活著",
       "subtitle": "4 聲部 · 121 小節",
-      "defaultBpm": 72,
+      "defaultBpm": 100,
       "partsCount": 4,
       "measuresCount": 121,
       "file": "library/full-11-03-20261218014753.musicxml",
-      "updatedAt": "2026-12-18T01:47:53.765949+00:00"
+      "updatedAt": "2026-12-18T01:49:03.019398+00:00"
     }
   ]
 }
