@@ -558,6 +558,7 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs, text_lyrics
     staff_chords = []
     staff_suspects = []
     staff_lyrics = []
+    staff_nav_marks = []
     for idx, (x1, y1, x2, y2) in enumerate(staffs):
         sh = max(40, y2 - y1)
         band_y1 = max(0, int(y1 - 1.5 * sh))
@@ -574,6 +575,7 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs, text_lyrics
         res2 = ocr(strip_2x)
         chords = []
         suspects = []
+        nav_marks = []
         if (res and res.txts) or (res2 and res2.txts):
             # Sort OCR boxes left-to-right and merge split fragments of a single complex chord (e.g. "G" + "/D", "D" + "sus4")
             raw_items = []
@@ -627,6 +629,22 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs, text_lyrics
                 merged_items.append(it)
 
             for bx1_f, bx2_f, _cy, raw_txt, score in merged_items:
+                raw_nav = raw_txt.strip()
+                cx_mid = (bx1_f + bx2_f) / 2.0
+                if re.search(r'\bD\.?\s*C\.?(?:\s+al\s+(?:Fine|Coda))?\b', raw_nav, re.I):
+                    nav_marks.append(('dacapo', float(cx_mid), 'D.C.'))
+                if re.search(r'\bD\.?\s*S\.?(?:\s+al\s+(?:Fine|Coda))?\b', raw_nav, re.I):
+                    nav_marks.append(('dalsegno', float(cx_mid), 'D.S.'))
+                if re.search(r'\bTo\s+Coda\b', raw_nav, re.I):
+                    nav_marks.append(('tocoda', float(cx_mid), 'To Coda'))
+                elif re.fullmatch(r'Fine\.?', raw_nav, re.I):
+                    nav_marks.append(('fine', float(cx_mid), 'Fine'))
+                m_end = re.fullmatch(r'([1-6](?:\s*[,\.]\s*[1-6])*)\.', raw_nav)
+                if m_end and score >= 0.45:
+                    end_nums = ','.join(re.findall(r'[1-6]', m_end.group(1)))
+                    if end_nums:
+                        nav_marks.append(('ending', float(cx_mid), end_nums))
+                    continue
                 raw = raw_txt.replace('♭', 'b').replace('♯', '#')
                 if raw.startswith('(') and raw.endswith(')'):
                     inner = raw[1:-1].strip()
@@ -697,15 +715,17 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs, text_lyrics
 
         chords.sort(key=lambda c: c[0])
         suspects.sort(key=lambda s: s['cx'])
+        nav_marks.sort(key=lambda n: n[1])
         staff_chords.append(chords)
         staff_suspects.append(suspects)
+        staff_nav_marks.append(nav_marks)
         next_y1 = staffs[idx + 1][1] if idx + 1 < len(staffs) else None
         if text_lyrics is not None:
             staff_lyrics.append(list(text_lyrics[idx]) if idx < len(text_lyrics) else [])
         else:
             staff_lyrics.append(extract_staff_lyrics(ocr, img, x1, y1, x2, y2, next_y1, page_cjk_items))
 
-    return tempo, staff_chords, staff_suspects, staff_lyrics
+    return tempo, staff_chords, staff_suspects, staff_lyrics, staff_nav_marks
 
 
 def assign_chord_beats(items: list[tuple[float, object]], mx1: int, mx2: int, beats: int) -> list[tuple[float, float, object]]:
@@ -921,11 +941,11 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
 
     all_staff_data = []
     detected_tempo = None
-    for tempo, gray, staffs, chords_list, suspects_list, lyrics_list in page_infos:
+    for tempo, gray, staffs, chords_list, suspects_list, lyrics_list, nav_list in page_infos:
         if detected_tempo is None and tempo is not None:
             detected_tempo = tempo
-        for box, chords, suspects, lyrics in zip(staffs, chords_list, suspects_list, lyrics_list):
-            all_staff_data.append((gray, box, chords, suspects, lyrics))
+        for box, chords, suspects, lyrics, nav_marks in zip(staffs, chords_list, suspects_list, lyrics_list, nav_list):
+            all_staff_data.append((gray, box, chords, suspects, lyrics, nav_marks))
 
     if detected_tempo and measures:
         sound = ET.Element('sound', tempo=str(detected_tempo))
@@ -977,7 +997,7 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
     for p_num, p_sys_list in enumerate(page_system_groups):
         if p_num >= len(page_infos):
             break
-        _, gray, staffs, chords_list, suspects_list, lyrics_list = page_infos[p_num]
+        _, gray, staffs, chords_list, suspects_list, lyrics_list, _nav_list = page_infos[p_num]
         page_entries = [
             (gray, box, ch, su, ly)
             for box, ch, su, ly in zip(staffs, chords_list, suspects_list, lyrics_list)
@@ -1049,7 +1069,7 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
         for sys_measures in systems:
             if sys_cursor >= len(all_staff_data):
                 break
-            gray, box, chords, suspects, _ = all_staff_data[sys_cursor]
+            gray, box, chords, suspects, _, nav_marks = all_staff_data[sys_cursor]
             sys_cursor += 1
             edges = compute_measure_edges(gray, box, sys_measures)
 
@@ -1063,6 +1083,34 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
 
                 mx1, mx2 = edges[m_idx], edges[m_idx + 1]
                 left_tol = 45 if m_idx == 0 else 22
+                m_nav = [n for n in nav_marks if (mx1 - left_tol) <= n[1] <= (mx2 + 12)]
+                nav_marks = [n for n in nav_marks if n not in m_nav]
+                for nav_kind, _nx, nav_val in m_nav:
+                    if nav_kind == 'ending':
+                        def _ensure_bl(loc: str) -> ET.Element:
+                            for bl in m_el.findall('barline'):
+                                if bl.get('location', 'right') == loc:
+                                    return bl
+                            bl = ET.Element('barline', {'location': loc})
+                            if loc == 'left':
+                                m_el.insert(0, bl)
+                            else:
+                                m_el.append(bl)
+                            return bl
+                        bl_l = _ensure_bl('left')
+                        if bl_l.find('ending') is None:
+                            bl_l.append(ET.Element('ending', {'number': nav_val, 'type': 'start'}))
+                        bl_r = _ensure_bl('right')
+                        if bl_r.find('ending') is None:
+                            bl_r.append(ET.Element('ending', {'number': nav_val, 'type': 'stop'}))
+                    elif nav_kind == 'dacapo' and m_el.find('sound[@dacapo]') is None:
+                        m_el.append(ET.Element('sound', {'dacapo': 'yes'}))
+                    elif nav_kind == 'dalsegno' and m_el.find('sound[@dalsegno]') is None:
+                        m_el.append(ET.Element('sound', {'dalsegno': 'segno'}))
+                    elif nav_kind == 'tocoda' and m_el.find('sound[@tocoda]') is None:
+                        m_el.append(ET.Element('sound', {'tocoda': 'coda'}))
+                    elif nav_kind == 'fine' and m_el.find('sound[@fine]') is None:
+                        m_el.append(ET.Element('sound', {'fine': 'yes'}))
                 m_chords = [
                     (cx, match)
                     for (cx, match) in chords
@@ -1349,10 +1397,10 @@ def run_omr_pipeline(
                 labels = pdf_text.system_number_labels(words, staffs)
                 if labels:
                     printed_labels.append((len(page_xmls), labels))
-            tempo, chords_list, suspects_list, lyrics_list = extract_tempo_and_chords(
+            tempo, chords_list, suspects_list, lyrics_list, nav_list = extract_tempo_and_chords(
                 ocr, raw_img, staffs, text_lyrics
             )
-            page_infos.append((tempo, raw_gray, staffs, chords_list, suspects_list, lyrics_list))
+            page_infos.append((tempo, raw_gray, staffs, chords_list, suspects_list, lyrics_list, nav_list))
 
         if not page_xmls:
             raise RuntimeError('樂譜中未偵測到任何五線譜，請確認圖片清晰度或重新拍攝。')
