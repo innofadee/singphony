@@ -1,14 +1,14 @@
-const CACHE_NAME = 'singphony-cache-v43';
+const CACHE_NAME = 'singphony-cache-v44';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=40',
+  './styles.css?v=41',
   './manifest.webmanifest',
-  './icons/icon.svg?v=40',
-  './js/app.js?v=40',
-  './js/audio-engine.js',
-  './js/chord-engine.js',
-  './js/musicxml-parser.js',
+  './icons/icon.svg?v=41',
+  './js/app.js?v=41',
+  './js/audio-engine.js?v=41',
+  './js/chord-engine.js?v=41',
+  './js/musicxml-parser.js?v=41',
 ];
 
 self.addEventListener('install', (event) => {

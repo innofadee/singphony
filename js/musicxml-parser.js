@@ -191,18 +191,20 @@ function expandRepeatSequence(measureMeta, parts) {
   let voltaPass = 1;
   let didGlobalJump = false;
   const backwardCounts = new Map();
+  const passByRepeatStart = new Map();
 
   while (idx >= 0 && idx < measureMeta.length && steps.length < maxSteps) {
     const m = measureMeta[idx];
     if (m.repeatForward) {
-      if (repeatStartIdx !== idx) {
-        repeatStartIdx = idx;
-        voltaPass = 1;
+      repeatStartIdx = idx;
+      if (!passByRepeatStart.has(idx)) {
+        passByRepeatStart.set(idx, 1);
       }
+      voltaPass = passByRepeatStart.get(idx);
     }
 
     const endingNums = resolvedEndings[idx];
-    if (!didGlobalJump && endingNums && endingNums.length > 0 && !endingNums.includes(voltaPass)) {
+    if (endingNums && endingNums.length > 0 && !endingNums.includes(voltaPass)) {
       // Skip measures belonging to a different volta pass
       let nextIdx = idx + 1;
       while (nextIdx < measureMeta.length) {
@@ -234,6 +236,7 @@ function expandRepeatSequence(measureMeta, parts) {
       if (doneTimes < targetTimes) {
         backwardCounts.set(idx, doneTimes);
         voltaPass = doneTimes + 1;
+        passByRepeatStart.set(repeatStartIdx, voltaPass);
         idx = repeatStartIdx;
         continue;
       }
@@ -242,12 +245,18 @@ function expandRepeatSequence(measureMeta, parts) {
 
     if (!didGlobalJump && m.isDaCapo) {
       didGlobalJump = true;
+      if (endingNums && endingNums.length > 0) {
+        passByRepeatStart.set(repeatStartIdx, Math.max(voltaPass, ...endingNums) + 1);
+      }
       voltaPass = 1;
       idx = 0;
       continue;
     }
     if (!didGlobalJump && m.isDalSegno && segnoIdx >= 0) {
       didGlobalJump = true;
+      if (endingNums && endingNums.length > 0) {
+        passByRepeatStart.set(repeatStartIdx, Math.max(voltaPass, ...endingNums) + 1);
+      }
       voltaPass = 1;
       idx = segnoIdx;
       continue;

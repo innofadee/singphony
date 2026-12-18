@@ -1922,6 +1922,23 @@ body.large-text-mode .btn-play {
   color: #065f46;
 }
 
+:root[data-theme="light"] .m-repeat-tag {
+  background: rgba(217, 119, 6, 0.16);
+  color: #b45309;
+}
+
+:root[data-theme="light"] .measure-cell.repeat-start {
+  border-left: 3px solid #d97706;
+}
+
+:root[data-theme="light"] .measure-cell.repeat-end {
+  border-right: 3px solid #d97706;
+}
+
+:root[data-theme="light"] .measure-cell.has-ending {
+  box-shadow: inset 0 2px 0 #d97706;
+}
+
 :root[data-theme="light"] .measure-cell .m-cue {
   color: #047857;
 }
