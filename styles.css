@@ -538,9 +538,15 @@ html, body {
 }
 
 .singing-grid {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 3px;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.3) transparent;
 }
 
 .sg-row-wrap {
@@ -548,6 +554,8 @@ html, body {
   grid-template-columns: 38px minmax(0, 1fr);
   align-items: stretch;
   gap: 4px;
+  flex: 0 0 auto;
+  scroll-snap-align: start;
 }
 
 .sg-row-wrap.is-future {
@@ -555,6 +563,8 @@ html, body {
 }
 
 .sg-row-label {
+  -webkit-appearance: none;
+  appearance: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -566,6 +576,7 @@ html, body {
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 1px 2px;
+  cursor: pointer;
 }
 
 .sg-row-wrap.is-current .sg-row-label {
