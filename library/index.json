@@ -1,57 +1,56 @@
 {
   "songs": [
     {
-      "id": "song-20261218030926",
+      "id": "song-20261218041426",
       "title": "讚美三一上帝",
       "subtitle": "1 聲部 · 29 小節",
       "defaultBpm": 68,
       "partsCount": 1,
       "measuresCount": 29,
-      "file": "library/song-20261218030926.musicxml",
-      "updatedAt": "2026-12-18T03:17:05.752158+00:00",
-      "hidden": true
+      "file": "library/song-20261218041426.musicxml",
+      "updatedAt": "2026-12-18T04:14:26.104824+00:00"
     },
     {
-      "id": "song-20261218030847",
+      "id": "song-20261218041307",
       "title": "保守我心",
       "subtitle": "1 聲部 · 36 小節",
       "defaultBpm": 64,
       "partsCount": 1,
       "measuresCount": 36,
-      "file": "library/song-20261218030847.musicxml",
-      "updatedAt": "2026-12-18T03:17:05.751915+00:00",
+      "file": "library/song-20261218041307.musicxml",
+      "updatedAt": "2026-12-18T04:13:47.502866+00:00",
       "hidden": true
     },
     {
-      "id": "song-20261218030705",
+      "id": "yb-017-20261218041130",
       "title": "仍然相信祢",
       "subtitle": "1 聲部 · 48 小節",
       "defaultBpm": 72,
       "partsCount": 1,
       "measuresCount": 48,
-      "file": "library/song-20261218030705.musicxml",
-      "updatedAt": "2026-12-18T03:07:05.073750+00:00",
+      "file": "library/yb-017-20261218041130.musicxml",
+      "updatedAt": "2026-12-18T04:11:53.142826+00:00",
       "hidden": true
     },
     {
-      "id": "song-20261218030449",
+      "id": "song-20261218040034",
       "title": "神配得尊稱",
       "subtitle": "4 聲部 · 68 小節",
       "defaultBpm": 72,
       "partsCount": 4,
       "measuresCount": 68,
-      "file": "library/song-20261218030449.musicxml",
-      "updatedAt": "2026-12-18T03:04:49.419894+00:00"
+      "file": "library/song-20261218040034.musicxml",
+      "updatedAt": "2026-12-18T04:00:34.120902+00:00"
     },
     {
-      "id": "full-11-03-20261218014753",
+      "id": "song-20261218035721",
       "title": "因祂活著",
       "subtitle": "4 聲部 · 121 小節",
-      "defaultBpm": 100,
+      "defaultBpm": 72,
       "partsCount": 4,
       "measuresCount": 121,
-      "file": "library/full-11-03-20261218014753.musicxml",
-      "updatedAt": "2026-12-18T01:49:03.019398+00:00"
+      "file": "library/song-20261218035721.musicxml",
+      "updatedAt": "2026-12-18T03:57:21.882165+00:00"
     }
   ]
 }
