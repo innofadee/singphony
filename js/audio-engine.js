@@ -13,7 +13,7 @@ export class AudioEngine {
     this.score = null;
     this.bpm = 72;
     this.transpose = 0;
-    this.countInEnabled = true;
+    this.countInEnabled = false;
     this.metronomeEnabled = false;
 
     this.loopEnabled = false;

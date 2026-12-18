@@ -1,6 +1,6 @@
-import { AudioEngine } from './audio-engine.js?v=43';
-import { inferChordsForScore, keyFifthsToRootPc, pcToName } from './chord-engine.js?v=43';
-import { parseMusicXML } from './musicxml-parser.js?v=43';
+import { AudioEngine } from './audio-engine.js?v=44';
+import { inferChordsForScore, keyFifthsToRootPc, pcToName } from './chord-engine.js?v=44';
+import { parseMusicXML } from './musicxml-parser.js?v=44';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const SOLFEGE_MOVABLE = ['Do', 'Di', 'Re', 'Me', 'Mi', 'Fa', 'Fi', 'Sol', 'Le', 'La', 'Te', 'Ti'];
@@ -611,7 +611,7 @@ class SingphonyApp {
     this.el.loopStartInput.max = String(score.measures.length);
     this.el.loopEndInput.max = String(score.measures.length);
 
-    this.updateBpm(score.defaultBpm);
+    this.updateBpm(Number(localStorage.getItem('singphony_last_bpm')) || score.defaultBpm, false);
     this.updateTranspose(0);
     this.syncLoopInputs();
     this.updatePickLoopUI();
@@ -624,8 +624,13 @@ class SingphonyApp {
     this.engine.emitProgress(0);
   }
 
-  updateBpm(val) {
+  updateBpm(val, persist = true) {
     this.engine.setBpm(val);
+    if (persist) {
+      try {
+        localStorage.setItem('singphony_last_bpm', String(this.engine.bpm));
+      } catch {}
+    }
     this.el.bpmValue.textContent = String(this.engine.bpm);
     this.el.bpmInlineVal.textContent = `${this.engine.bpm} BPM`;
     this.el.bpmSlider.value = String(this.engine.bpm);

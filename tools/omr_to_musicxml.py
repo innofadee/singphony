@@ -561,7 +561,7 @@ def extract_tempo_and_chords(ocr: RapidOCR, img: np.ndarray, staffs, text_lyrics
     staff_nav_marks = []
     for idx, (x1, y1, x2, y2) in enumerate(staffs):
         sh = max(40, y2 - y1)
-        band_y1 = max(0, int(y1 - 1.5 * sh))
+        band_y1 = max(0, int(y1 - 2.1 * sh))
         band_y2 = max(band_y1 + 10, int(y1 + 0.1 * sh))
         pad_x1 = max(0, x1 - 30)
         strip = img[band_y1:band_y2, pad_x1 : min(w, x2 + 20)]
@@ -1116,6 +1116,7 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
                         fifths_attr = parts[p_idx].findtext('.//attributes/key/fifths')
                         abs_fifths = abs(int(float(fifths_attr))) if fifths_attr else 0
                         bx1, _, bx2, _ = box_s
+                        prev_m_ctx = None
                         for m_idx, pm_el in enumerate(sys_p_measures):
                             mx1, mx2 = edges[m_idx], edges[m_idx + 1]
                             left_tol = 35 if m_idx == 0 else 16
@@ -1132,15 +1133,39 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
                             # Keep unconsumed overflow syllables near the right side of the bar for the next measure (e.g. slight barline drift)
                             keep_split = mx1 + 0.45 * (mx2 - mx1)
                             consumed_set = {id(it) for it in m_items[:used]}
-                            overflow_left_set = {
-                                id(it) for it in m_items[used:] if it[0] < keep_split
-                            }
+                            dropped_items = [it for it in m_items[used:] if it[0] < keep_split]
+                            # If previous measure left trailing empty note(s) and this measure overflowed, pull back 1 syllable
+                            if prev_m_ctx is not None and dropped_items and used > 0:
+                                prev_el, prev_items, prev_used, prev_ax1, prev_mx2 = prev_m_ctx
+                                prev_pitched = [
+                                    n for n in prev_el.findall('note')
+                                    if n.find('pitch') is not None and n.find('chord') is None and n.find('tie[@type="stop"]') is None
+                                ]
+                                if prev_pitched and prev_pitched[-1].find('lyric') is None and m_items:
+                                    pulled = m_items[0]
+                                    for pn in prev_el.findall('note'):
+                                        for lyr in list(pn.findall('lyric')):
+                                            pn.remove(lyr)
+                                    new_prev_items = prev_items[:prev_used] + [pulled]
+                                    new_prev_used = inject_lyrics_for_measure(prev_el, new_prev_items, mx1=prev_ax1, mx2=prev_mx2)
+                                    total_injected_lyrics += (new_prev_used - prev_used)
+                                    for cn in pm_el.findall('note'):
+                                        for lyr in list(cn.findall('lyric')):
+                                            cn.remove(lyr)
+                                    re_items = m_items[1:]
+                                    re_used = inject_lyrics_for_measure(pm_el, re_items, mx1=align_mx1, mx2=mx2)
+                                    total_injected_lyrics += (re_used - used)
+                                    consumed_set = {id(it) for it in m_items[: 1 + re_used]}
+                                    dropped_items = [it for it in re_items[re_used:] if it[0] < keep_split]
+                                    used = 1 + re_used
+                            overflow_left_set = {id(it) for it in dropped_items}
                             remaining_lyr = [
                                 item
                                 for item in remaining_lyr
                                 if (id(item) not in consumed_set)
                                 and (id(item) not in overflow_left_set)
                             ]
+                            prev_m_ctx = (pm_el, m_items, used, align_mx1, mx2)
                 staff_offset += stave_counts[p_idx]
 
     print(f'[OMR] 歌詞偵測：{total_ocr_chars} 字，寫入譜面：{total_injected_lyrics} 個音符')
