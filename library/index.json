@@ -1,6 +1,16 @@
 {
   "songs": [
     {
+      "id": "song-20261218030449",
+      "title": "神配得尊稱",
+      "subtitle": "4 聲部 · 68 小節",
+      "defaultBpm": 72,
+      "partsCount": 4,
+      "measuresCount": 68,
+      "file": "library/song-20261218030449.musicxml",
+      "updatedAt": "2026-12-18T03:04:49.419894+00:00"
+    },
+    {
       "id": "full-11-03-20261218014753",
       "title": "因祂活著",
       "subtitle": "4 聲部 · 121 小節",
