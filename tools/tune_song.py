@@ -117,6 +117,32 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
       gap: 8px;
     }
+    .seg-group {
+      display: inline-flex;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .seg-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 7px;
+      padding: 5px 11px;
+      font-size: 0.84rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .seg-btn.active {
+      background: rgba(52, 211, 153, 0.2);
+      color: var(--green);
+    }
+    .seg-btn.active.is-hidden-opt {
+      background: rgba(251, 191, 36, 0.2);
+      color: var(--amber);
+    }
     .part-tabs {
       display: flex;
       flex-wrap: wrap;
@@ -366,6 +392,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
       <div class="row">
         <select id="songSelect"></select>
+        <div class="seg-group" role="group" aria-label="曲庫公開或隱藏狀態" title="切換此曲在公開曲庫或隱藏曲庫（可跨曲目暫存，按下方儲存一次套用）">
+          <button id="visPublicBtn" class="seg-btn active" type="button">🌐 公開</button>
+          <button id="visHiddenBtn" class="seg-btn is-hidden-opt" type="button">🔒 隱藏</button>
+        </div>
         <button id="moveUpBtn" class="btn" type="button" title="上移排序">↑</button>
         <button id="moveDownBtn" class="btn" type="button" title="下移排序">↓</button>
         <button id="deleteSongBtn" class="btn btn-ghost" type="button" style="color:#f87171;">🗑 刪除此曲</button>
@@ -487,6 +517,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const songSelect = document.getElementById('songSelect');
     const titleInput = document.getElementById('titleInput');
     const bpmInput = document.getElementById('bpmInput');
+    const visPublicBtn = document.getElementById('visPublicBtn');
+    const visHiddenBtn = document.getElementById('visHiddenBtn');
     const partsGrid = document.getElementById('partsGrid');
     const partTabs = document.getElementById('partTabs');
     const onlyActiveCheck = document.getElementById('onlyActiveCheck');
@@ -641,12 +673,41 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       return part.measures.filter((m) => m.notes.some((n) => !n.isRest));
     }
 
+    const pendingVisibility = new Map();
+    const songDrafts = new Map();
+    BOOT.songs.forEach((s) => { s.origHidden = Boolean(s.hidden); });
+
+    function getPendingHidden(file, fallbackHidden) {
+      return pendingVisibility.has(file) ? pendingVisibility.get(file) : Boolean(fallbackHidden);
+    }
+
+    function hasSongContentEdits(song) {
+      if (!song) return false;
+      if (song.metaDirty) return true;
+      return (song.parts || []).some((p) => (p.measures || []).some((m) => (m.notes || []).some((n) => n.dirty)));
+    }
+
+    function stashCurrentSongDraft() {
+      if (!currentSong) return;
+      currentSong.title = titleInput.value.trim() || currentSong.title;
+      currentSong.bpm = parseInt(bpmInput.value, 10) || currentSong.bpm;
+      if (hasSongContentEdits(currentSong)) {
+        songDrafts.set(currentSong.file, currentSong);
+      } else {
+        songDrafts.delete(currentSong.file);
+      }
+      const bootItem = BOOT.songs.find((s) => s.file === currentSong.file);
+      if (bootItem && currentSong.title) bootItem.title = currentSong.title;
+    }
+
     function initSongPicker(selectedFile = BOOT.initialFile) {
       songSelect.innerHTML = '';
       BOOT.songs.forEach((s) => {
+        const isHidden = getPendingHidden(s.file, s.hidden);
+        const isDirty = pendingVisibility.has(s.file) || songDrafts.has(s.file);
         const opt = document.createElement('option');
         opt.value = s.file;
-        opt.textContent = `${s.title} (${s.file})`;
+        opt.textContent = `${isHidden ? '🔒 ' : ''}${s.title}${isDirty ? ' *' : ''} (${s.file})`;
         if (s.file === selectedFile) opt.selected = true;
         songSelect.appendChild(opt);
       });
@@ -655,12 +716,24 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
     async function loadSong(file) {
       stopAudition();
-      setStatus('讀取中...');
-      const res = await fetch('/api/song?file=' + encodeURIComponent(file));
-      const data = await res.json();
-      if (!res.ok) {
-        setStatus(data.error || '讀取失敗', true);
-        return;
+      if (currentSong && currentSong.file !== file) {
+        stashCurrentSongDraft();
+      }
+      let data;
+      if (songDrafts.has(file)) {
+        data = songDrafts.get(file);
+      } else {
+        setStatus('讀取中...');
+        const res = await fetch('/api/song?file=' + encodeURIComponent(file));
+        data = await res.json();
+        if (!res.ok) {
+          setStatus(data.error || '讀取失敗', true);
+          return;
+        }
+        data.origHidden = Boolean(data.hidden);
+      }
+      if (pendingVisibility.has(file)) {
+        data.hidden = pendingVisibility.get(file);
       }
       currentSong = data;
       // Auto-select first vocal part that actually has notes
@@ -668,8 +741,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       activePartId = (firstSinging || currentSong.parts[0])?.id || null;
       pageIdx = 0;
       setDefaultAnchorForPart();
+      initSongPicker(currentSong.file);
       renderAll();
-      setStatus('已載入：' + currentSong.title);
+      const pendingCount = new Set([...pendingVisibility.keys(), ...songDrafts.keys()]).size;
+      const pendingNote = pendingCount > 0 ? `（尚有 ${pendingCount} 首變更待儲存）` : '';
+      setStatus('已載入：' + currentSong.title + pendingNote);
     }
 
     function setDefaultAnchorForPart() {
@@ -694,9 +770,50 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       }
     }
 
+    function renderVisibilitySwitch(isHidden) {
+      visPublicBtn.classList.toggle('active', !isHidden);
+      visHiddenBtn.classList.toggle('active', isHidden);
+    }
+
+    function setCurrentSongVisibility(hidden) {
+      if (!currentSong) return;
+      const nextHidden = Boolean(hidden);
+      currentSong.hidden = nextHidden;
+      const bootItem = BOOT.songs.find((s) => s.file === currentSong.file);
+      const origHidden = bootItem ? Boolean(bootItem.origHidden) : Boolean(currentSong.origHidden);
+      if (nextHidden === origHidden) {
+        pendingVisibility.delete(currentSong.file);
+      } else {
+        pendingVisibility.set(currentSong.file, nextHidden);
+      }
+      if (bootItem) bootItem.hidden = nextHidden;
+      initSongPicker(currentSong.file);
+      renderVisibilitySwitch(nextHidden);
+      if (pendingVisibility.size > 0) {
+        setStatus(`已暫存「${currentSong.title}」為${nextHidden ? '隱藏' : '公開'}（共 ${pendingVisibility.size} 首待儲存）`);
+      } else {
+        setStatus(`已恢復「${currentSong.title}」原本狀態`);
+      }
+    }
+
+    visPublicBtn.addEventListener('click', () => setCurrentSongVisibility(false));
+    visHiddenBtn.addEventListener('click', () => setCurrentSongVisibility(true));
+    titleInput.addEventListener('input', () => {
+      if (!currentSong) return;
+      currentSong.title = titleInput.value;
+      currentSong.metaDirty = true;
+    });
+    bpmInput.addEventListener('input', () => {
+      if (!currentSong) return;
+      const v = parseInt(bpmInput.value, 10);
+      if (v) currentSong.bpm = v;
+      currentSong.metaDirty = true;
+    });
+
     function renderAll() {
       titleInput.value = currentSong.title;
       bpmInput.value = String(currentSong.bpm);
+      renderVisibilitySwitch(Boolean(currentSong.hidden));
       renderPartsUI();
       renderPageControls();
       renderMeasures();
@@ -716,6 +833,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         inp.value = p.name;
         inp.addEventListener('input', () => {
           p.name = inp.value;
+          currentSong.metaDirty = true;
           const tb = partTabs.querySelector(`[data-part="${p.id}"]`);
           if (tb) tb.textContent = `${p.name || p.id} (${p.singingMeasures}小節)`;
         });
@@ -1093,6 +1211,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         chordIn.value = currentSong.measureChords[m.index] || '';
         chordIn.addEventListener('input', () => {
           currentSong.measureChords[m.index] = chordIn.value.trim();
+          currentSong.metaDirty = true;
         });
         chordWrap.appendChild(chordIn);
         headRight.appendChild(chordWrap);
@@ -1441,6 +1560,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         return;
       }
       BOOT.songs = data.songs;
+      BOOT.songs.forEach((s) => { s.origHidden = Boolean(s.hidden); });
       initSongPicker(currentSong.file);
       setStatus('已更新曲庫排序（可按「儲存並推上 GitHub」同步）');
     }
@@ -1458,7 +1578,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         setStatus(data.error || '刪除失敗', true);
         return;
       }
+      pendingVisibility.delete(currentSong.file);
+      songDrafts.delete(currentSong.file);
       BOOT.songs = data.songs;
+      BOOT.songs.forEach((s) => { s.origHidden = Boolean(s.hidden); });
       const nextFile = BOOT.songs[0]?.file || '';
       initSongPicker(nextFile);
       if (nextFile) {
@@ -1475,22 +1598,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     document.getElementById('moveDownBtn').addEventListener('click', () => reorderSong('down'));
     document.getElementById('deleteSongBtn').addEventListener('click', deleteCurrentSong);
 
-    async function saveSong(pushToGit) {
-      if (!currentSong && !pushToGit) return;
-      setStatus(pushToGit ? '正在儲存並推送至 GitHub...' : '儲存中...');
-      if (!currentSong && pushToGit) {
-        const res = await fetch('/api/save', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ onlyPush: true, pushToGit: true }),
-        });
-        const data = await res.json();
-        setStatus(data.message || data.error || '完成', !res.ok);
-        return;
-      }
-
+    function buildSongSavePayload(song) {
       const noteUpdates = [];
-      currentSong.parts.forEach((p) => {
+      song.parts.forEach((p) => {
         p.measures.forEach((m) => {
           m.notes.forEach((n) => {
             if (n.dirty) {
@@ -1505,9 +1615,47 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           });
         });
       });
-
       const partNames = {};
-      currentSong.parts.forEach((p) => { partNames[p.id] = p.name; });
+      song.parts.forEach((p) => { partNames[p.id] = p.name; });
+      return {
+        file: song.file,
+        title: (song.title || '').trim(),
+        bpm: parseInt(song.bpm, 10) || 72,
+        hidden: Boolean(song.hidden),
+        partNames,
+        measureChords: song.measureChords,
+        noteUpdates,
+      };
+    }
+
+    async function saveSong(pushToGit) {
+      if (!currentSong && !pushToGit && pendingVisibility.size === 0 && songDrafts.size === 0) return;
+      if (currentSong) stashCurrentSongDraft();
+      const visibilityUpdates = Object.fromEntries(pendingVisibility);
+      setStatus(pushToGit ? '正在儲存並推送至 GitHub...' : '儲存中...');
+      if (!currentSong && pushToGit) {
+        const res = await fetch('/api/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ onlyPush: true, pushToGit: true, visibilityUpdates }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          pendingVisibility.clear();
+          BOOT.songs.forEach((s) => { s.origHidden = Boolean(s.hidden); });
+          initSongPicker('');
+        }
+        setStatus(data.message || data.error || '完成', !res.ok);
+        return;
+      }
+
+      const songUpdates = [];
+      songDrafts.forEach((draft) => {
+        songUpdates.push(buildSongSavePayload(draft));
+      });
+      if (!songDrafts.has(currentSong.file)) {
+        songUpdates.push(buildSongSavePayload(currentSong));
+      }
 
       const res = await fetch('/api/save', {
         method: 'POST',
@@ -1516,9 +1664,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           file: currentSong.file,
           title: titleInput.value.trim(),
           bpm: parseInt(bpmInput.value, 10) || currentSong.bpm,
-          partNames,
-          measureChords: currentSong.measureChords,
-          noteUpdates,
+          hidden: Boolean(currentSong.hidden),
+          visibilityUpdates,
+          songUpdates,
           pushToGit,
         }),
       });
@@ -1527,7 +1675,28 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         setStatus(data.error || '儲存失敗', true);
         return;
       }
+      songDrafts.forEach((draft) => {
+        draft.metaDirty = false;
+        draft.parts.forEach((p) => mClearDirty(p));
+      });
+      const bootItem = BOOT.songs.find((s) => s.file === currentSong.file);
+      if (bootItem && titleInput.value.trim()) {
+        bootItem.title = titleInput.value.trim();
+      }
+      Object.entries(visibilityUpdates).forEach(([fileRef, isHidden]) => {
+        const item = BOOT.songs.find((s) => s.file === fileRef);
+        if (item) {
+          item.hidden = Boolean(isHidden);
+          item.origHidden = Boolean(isHidden);
+        }
+      });
+      if (bootItem) bootItem.origHidden = Boolean(currentSong.hidden);
+      currentSong.origHidden = Boolean(currentSong.hidden);
+      currentSong.metaDirty = false;
       currentSong.parts.forEach((p) => mClearDirty(p));
+      pendingVisibility.clear();
+      songDrafts.clear();
+      initSongPicker(currentSong.file);
       setStatus(data.message || '已儲存');
     }
 
@@ -1579,7 +1748,11 @@ def load_song_list(explicit_file: Path | None) -> tuple[list[dict], str]:
         data = json.loads(INDEX_PATH.read_text(encoding='utf-8'))
         for item in data.get('songs', []):
             if isinstance(item, dict) and item.get('file'):
-                songs.append({'title': item.get('title', item['file']), 'file': item['file']})
+                songs.append({
+                    'title': item.get('title', item['file']),
+                    'file': item['file'],
+                    'hidden': bool(item.get('hidden')),
+                })
 
     initial = songs[0]['file'] if songs else ''
     if explicit_file is not None:
@@ -1588,7 +1761,7 @@ def load_song_list(explicit_file: Path | None) -> tuple[list[dict], str]:
         except ValueError:
             rel = str(explicit_file.resolve())
         if not any(s['file'] == rel for s in songs):
-            songs.insert(0, {'title': explicit_file.stem, 'file': rel})
+            songs.insert(0, {'title': explicit_file.stem, 'file': rel, 'hidden': False})
         initial = rel
     return songs, initial
 
@@ -1774,10 +1947,23 @@ def parse_song_for_ui(xml_path: Path, file_ref: str) -> dict:
     for part_obj in parsed_parts:
         part_obj['name'] = smart_names.get(part_obj['id'], part_obj['id'])
 
+    hidden = False
+    try:
+        rel_file = str(xml_path.resolve().relative_to(ROOT_DIR))
+    except ValueError:
+        rel_file = file_ref
+    if rel_file and INDEX_PATH.exists():
+        idx_data = json.loads(INDEX_PATH.read_text(encoding='utf-8'))
+        for entry in idx_data.get('songs', []) if isinstance(idx_data, dict) else []:
+            if isinstance(entry, dict) and entry.get('file') == rel_file:
+                hidden = bool(entry.get('hidden'))
+                break
+
     return {
         'file': file_ref,
         'title': title,
         'bpm': bpm,
+        'hidden': hidden,
         'keyFifths': key_fifths,
         'parts': parsed_parts,
         'measureChords': measure_chords,
@@ -1935,10 +2121,39 @@ def apply_song_edits(xml_path: Path, payload: dict) -> tuple[str, int]:
                 if title:
                     entry['title'] = title
                 entry['defaultBpm'] = bpm
+                if 'hidden' in payload:
+                    if bool(payload.get('hidden')):
+                        entry['hidden'] = True
+                    else:
+                        entry.pop('hidden', None)
                 entry['updatedAt'] = datetime.now(timezone.utc).isoformat()
         INDEX_PATH.write_text(json.dumps({'songs': songs}, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
     return title or xml_path.stem, bpm
+
+
+def apply_visibility_updates(updates: dict) -> int:
+    """Batch-update hidden flags in library/index.json for multiple songs."""
+    if not updates or not INDEX_PATH.exists():
+        return 0
+    data = json.loads(INDEX_PATH.read_text(encoding='utf-8'))
+    songs = data.get('songs', []) if isinstance(data, dict) else []
+    changed = 0
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for entry in songs:
+        if not isinstance(entry, dict):
+            continue
+        file_ref = entry.get('file')
+        if file_ref in updates:
+            if bool(updates[file_ref]):
+                entry['hidden'] = True
+            else:
+                entry.pop('hidden', None)
+            entry['updatedAt'] = now_iso
+            changed += 1
+    if changed:
+        INDEX_PATH.write_text(json.dumps({'songs': songs}, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    return changed
 
 
 def run_tuner(explicit_file: Path | None) -> int:
@@ -1996,7 +2211,10 @@ def run_tuner(explicit_file: Path | None) -> int:
                         str(payload.get('file') or ''),
                         str(payload.get('direction') or ''),
                     )
-                    songs_list = [{'title': s.get('title', s['file']), 'file': s['file']} for s in updated if isinstance(s, dict) and s.get('file')]
+                    songs_list = [
+                        {'title': s.get('title', s['file']), 'file': s['file'], 'hidden': bool(s.get('hidden'))}
+                        for s in updated if isinstance(s, dict) and s.get('file')
+                    ]
                     self._send_json(200, {'ok': True, 'songs': songs_list})
                 except Exception as exc:
                     self._send_json(400, {'error': str(exc)})
@@ -2011,7 +2229,10 @@ def run_tuner(explicit_file: Path | None) -> int:
                         INDEX_PATH,
                         str(payload.get('file') or ''),
                     )
-                    songs_list = [{'title': s.get('title', s['file']), 'file': s['file']} for s in updated if isinstance(s, dict) and s.get('file')]
+                    songs_list = [
+                        {'title': s.get('title', s['file']), 'file': s['file'], 'hidden': bool(s.get('hidden'))}
+                        for s in updated if isinstance(s, dict) and s.get('file')
+                    ]
                     self._send_json(200, {'ok': True, 'songs': songs_list, 'removedTitle': removed_title})
                 except Exception as exc:
                     self._send_json(400, {'error': str(exc)})
@@ -2024,20 +2245,58 @@ def run_tuner(explicit_file: Path | None) -> int:
             try:
                 length = int(self.headers.get('Content-Length', '0'))
                 payload = json.loads(self.rfile.read(length).decode('utf-8'))
+                vis_updates = payload.get('visibilityUpdates')
+                if not isinstance(vis_updates, dict):
+                    vis_updates = {}
+
                 if payload.get('onlyPush'):
-                    pushed = git_publish_library(ROOT_DIR, 'library: sync deletions/reorder')
+                    apply_visibility_updates(vis_updates)
+                    pushed = git_publish_library(ROOT_DIR, 'library: sync deletions/reorder/visibility')
                     msg = '已推送曲庫變更至 GitHub！' if pushed else '曲庫沒有新的變更需要推送。'
+                    self._send_json(200, {'ok': True, 'message': msg})
+                    return
+
+                song_updates = payload.get('songUpdates')
+                if isinstance(song_updates, list) and song_updates:
+                    saved_titles = []
+                    updated_files = set()
+                    for item in song_updates:
+                        if not isinstance(item, dict):
+                            continue
+                        file_ref = str(item.get('file') or '')
+                        path = resolve_song_path(file_ref, explicit_file)
+                        st, _ = apply_song_edits(path, item)
+                        saved_titles.append(st)
+                        updated_files.add(file_ref)
+                    extra_vis = apply_visibility_updates({
+                        k: v for k, v in vis_updates.items()
+                        if k not in updated_files
+                    })
+                    summary = '、'.join(saved_titles[:3]) + (f' 等 {len(saved_titles)} 首' if len(saved_titles) > 3 else '')
+                    if payload.get('pushToGit'):
+                        git_publish_library(ROOT_DIR, f'tune: {summary}')
+                        msg = f'已儲存「{summary}」並推送至 GitHub！'
+                    else:
+                        msg = f'已儲存「{summary}」至本機曲庫。'
+                    if extra_vis:
+                        msg += f'（含另外 {extra_vis} 首公開／隱藏狀態）'
                     self._send_json(200, {'ok': True, 'message': msg})
                     return
 
                 path = resolve_song_path(str(payload.get('file') or ''), explicit_file)
                 saved_title, _ = apply_song_edits(path, payload)
+                extra_vis = apply_visibility_updates({
+                    k: v for k, v in vis_updates.items()
+                    if k != str(payload.get('file') or '')
+                })
 
                 if payload.get('pushToGit'):
                     git_publish_library(ROOT_DIR, f'tune: {saved_title}')
                     msg = f'已儲存「{saved_title}」並推送至 GitHub！'
                 else:
                     msg = f'已儲存「{saved_title}」至本機曲庫。'
+                if extra_vis:
+                    msg += f'（含另外 {extra_vis} 首公開／隱藏狀態）'
                 self._send_json(200, {'ok': True, 'message': msg})
             except Exception as exc:
                 self._send_json(400, {'error': str(exc)})
