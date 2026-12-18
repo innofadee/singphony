@@ -232,10 +232,11 @@ function expandRepeatSequence(measureMeta, parts) {
 
     if (!didGlobalJump && m.repeatBackward) {
       const doneTimes = (backwardCounts.get(idx) || 0) + 1;
-      const targetTimes = Math.max(2, m.repeatTimes || 2);
+      const minTarget = endingNums && endingNums.length > 0 ? endingNums.length + 1 : 2;
+      const targetTimes = Math.max(minTarget, m.repeatTimes || 2);
       if (doneTimes < targetTimes) {
         backwardCounts.set(idx, doneTimes);
-        voltaPass = doneTimes + 1;
+        voltaPass += 1;
         passByRepeatStart.set(repeatStartIdx, voltaPass);
         idx = repeatStartIdx;
         continue;
