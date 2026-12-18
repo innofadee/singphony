@@ -907,6 +907,94 @@ def cluster_page_staffs(staff_entries: list[tuple], sys_count: int, staves_per_s
     return groups
 
 
+def has_open_tie_arc(gray: np.ndarray, staff_box: tuple[int, int, int, int], side: str = 'right') -> bool:
+    """Detect an open tie/slur arc near the right or left edge of a staff (for cross-page ties)."""
+    h, w = gray.shape[:2]
+    x1, y1, x2, y2 = staff_box
+    sh = max(24, y2 - y1)
+    ry1 = max(0, int(y1 - 0.35 * sh))
+    ry2 = min(h, int(y2 + 0.35 * sh))
+    if side == 'right':
+        rx1 = max(0, x2 - max(70, int(0.055 * (x2 - x1))))
+        rx2 = min(w, x2 - 2)
+    else:
+        rx1 = max(0, x1 + max(25, int(0.025 * (x2 - x1))))
+        rx2 = min(w, x1 + max(130, int(0.10 * (x2 - x1))))
+    if rx2 <= rx1 + 10 or ry2 <= ry1 + 10:
+        return False
+
+    roi = gray[ry1:ry2, rx1:rx2]
+    _, inv = cv2.threshold(roi, 180, 255, cv2.THRESH_BINARY_INV)
+    horiz = cv2.morphologyEx(inv, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (42, 1)))
+    vert = cv2.morphologyEx(inv, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(16, int(0.45 * sh)))))
+    cleaned = cv2.subtract(inv, cv2.bitwise_or(horiz, vert))
+
+    num, _labels, stats, _ = cv2.connectedComponentsWithStats(cleaned)
+    for k in range(1, num):
+        cw = int(stats[k, cv2.CC_STAT_WIDTH])
+        ch = int(stats[k, cv2.CC_STAT_HEIGHT])
+        area = int(stats[k, cv2.CC_STAT_AREA])
+        if 8 <= cw <= 80 and 2 <= ch <= max(18, int(0.38 * sh)) and area >= 10 and cw >= 1.4 * ch:
+            return True
+    return False
+
+
+def _note_pitch_key(n_el: ET.Element) -> tuple[str, str, str] | None:
+    p = n_el.find('pitch')
+    if p is None:
+        return None
+    step = (p.findtext('step') or '').strip()
+    alter = (p.findtext('alter') or '0').strip()
+    octave = (p.findtext('octave') or '').strip()
+    return (step, alter, octave) if step and octave else None
+
+
+def repair_cross_page_ties(
+    parts: list[ET.Element],
+    vocal_part_indices: list[int],
+    page_starts: set[int],
+    page_infos: list,
+) -> int:
+    """Restore ties broken across page turns when pitch matches and an edge tie arc is visible."""
+    if not page_starts or not page_infos:
+        return 0
+    sorted_starts = sorted(page_starts)
+    fixed = 0
+    for p_idx in vocal_part_indices:
+        p_measures = parts[p_idx].findall('measure')
+        for page_i, b_idx in enumerate(sorted_starts):
+            if b_idx <= 0 or b_idx >= len(p_measures) or page_i + 1 >= len(page_infos):
+                continue
+            m_prev, m_next = p_measures[b_idx - 1], p_measures[b_idx]
+            prev_pitched = [n for n in m_prev.findall('note') if n.find('pitch') is not None and n.find('chord') is None]
+            next_pitched = [n for n in m_next.findall('note') if n.find('pitch') is not None and n.find('chord') is None]
+            if not prev_pitched or not next_pitched:
+                continue
+            n_prev, n_next = prev_pitched[-1], next_pitched[0]
+            if _note_pitch_key(n_prev) != _note_pitch_key(n_next):
+                continue
+            if n_prev.find('tie[@type="start"]') is not None or n_next.find('tie[@type="stop"]') is not None:
+                continue
+
+            gray_p, staffs_p = page_infos[page_i][1], page_infos[page_i][2]
+            gray_n, staffs_n = page_infos[page_i + 1][1], page_infos[page_i + 1][2]
+            has_arc = (
+                (staffs_p and has_open_tie_arc(gray_p, staffs_p[-1], 'right'))
+                or (staffs_n and has_open_tie_arc(gray_n, staffs_n[0], 'left'))
+            )
+            if not has_arc:
+                continue
+
+            n_prev.append(ET.Element('tie', {'type': 'start'}))
+            nots_p = n_prev.find('notations') or ET.SubElement(n_prev, 'notations')
+            nots_p.append(ET.Element('tied', {'type': 'start'}))
+            n_next.append(ET.Element('tie', {'type': 'stop'}))
+            nots_n = n_next.find('notations') or ET.SubElement(n_next, 'notations')
+            nots_n.append(ET.Element('tied', {'type': 'stop'}))
+            fixed += 1
+    return fixed
+
+
 def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_path: Path):
     tree = ET.parse(xml_path)
     root = tree.getroot()
@@ -964,6 +1052,10 @@ def inject_enhancements(xml_path: Path, page_infos, page_measure_counts, out_pat
         is_piano = stave_counts[p_idx] >= 2 or bool(re.search(r'(piano|pno|伴奏|鋼琴)', p_name))
         if not is_piano:
             vocal_part_indices.append(p_idx)
+
+    cross_ties_fixed = repair_cross_page_ties(parts, vocal_part_indices or [0], page_starts, page_infos)
+    if cross_ties_fixed > 0:
+        print(f'[OMR] 已自動修復 {cross_ties_fixed} 處跨頁連結線 (tie)')
 
     # Split global systems per page using measure boundaries from page_measure_counts
     page_system_groups = []
