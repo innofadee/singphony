@@ -544,10 +544,19 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       statusMsg.className = isErr ? 'status err' : 'status';
     }
 
+    let audioComp = null;
+
     function ensureAudio() {
       if (!audioCtx) {
         const Ctx = window.AudioContext || window.webkitAudioContext;
         audioCtx = new Ctx();
+        audioComp = audioCtx.createDynamicsCompressor();
+        audioComp.threshold.value = -14;
+        audioComp.knee.value = 12;
+        audioComp.ratio.value = 4;
+        audioComp.attack.value = 0.005;
+        audioComp.release.value = 0.16;
+        audioComp.connect(audioCtx.destination);
       }
       if (audioCtx.state === 'suspended') audioCtx.resume();
     }
@@ -612,32 +621,73 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       updatePlayButtonsUI();
     }
 
-    function playSingleTone(midi, delaySec = 0, durSec = 0.35, gainLevel = 0.22) {
+    function playSingleTone(midi, delaySec = 0, durSec = 0.35, gainLevel = 0.28) {
       if (midi == null || midi < 24 || midi > 108) return;
       ensureAudio();
       const t = audioCtx.currentTime + Math.max(0.01, delaySec);
-      const stopT = t + Math.max(0.1, durSec + 0.04);
+      const d = Math.max(0.08, durSec);
+      const stopT = t + d + 0.06;
       const freq = 440 * Math.pow(2, (midi - 69) / 12);
-      const osc = audioCtx.createOscillator();
+
+      const osc1 = audioCtx.createOscillator();
+      osc1.type = 'triangle';
+      osc1.frequency.setValueAtTime(freq, t);
+
+      const osc2 = audioCtx.createOscillator();
+      osc2.type = 'sawtooth';
+      osc2.frequency.setValueAtTime(freq, t);
+
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(Math.min(2600, freq * 3.8), t);
+
+      const mix2 = audioCtx.createGain();
+      mix2.gain.value = 0.25;
+
       const env = audioCtx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
+      const attack = Math.min(0.035, d * 0.25);
+      const release = Math.min(0.06, d * 0.3);
       env.gain.setValueAtTime(0.0001, t);
-      env.gain.linearRampToValueAtTime(gainLevel, t + 0.012);
-      env.gain.exponentialRampToValueAtTime(0.0001, t + Math.max(0.08, durSec));
-      osc.connect(env);
-      env.connect(audioCtx.destination);
-      const nodeRec = { osc, env };
-      activeToneNodes.push(nodeRec);
-      osc.onended = () => {
-        activeToneNodes = activeToneNodes.filter((item) => item !== nodeRec);
+      env.gain.linearRampToValueAtTime(gainLevel, t + attack);
+      env.gain.linearRampToValueAtTime(gainLevel * 0.88, t + Math.max(attack, d - release));
+      env.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.04);
+
+      osc1.connect(filter);
+      osc2.connect(mix2);
+      mix2.connect(filter);
+      filter.connect(env);
+      env.connect(audioComp || audioCtx.destination);
+
+      const extraNodes = [];
+      if (d > 0.35) {
+        const lfo = audioCtx.createOscillator();
+        const lfoGain = audioCtx.createGain();
+        lfo.frequency.setValueAtTime(5.2, t);
+        lfoGain.gain.setValueAtTime(0, t);
+        lfoGain.gain.linearRampToValueAtTime(freq * 0.006, t + Math.min(0.28, d * 0.5));
+        lfo.connect(lfoGain);
+        lfoGain.connect(osc1.frequency);
+        lfoGain.connect(osc2.frequency);
+        lfo.start(t);
+        lfo.stop(stopT);
+        extraNodes.push(lfo);
+      }
+
+      const nodeRecs = [osc1, osc2, ...extraNodes].map((o) => ({ osc: o, env }));
+      nodeRecs.forEach((r) => activeToneNodes.push(r));
+      osc1.onended = () => {
+        activeToneNodes = activeToneNodes.filter((item) => !nodeRecs.includes(item));
         try {
-          osc.disconnect();
+          osc1.disconnect();
+          osc2.disconnect();
+          filter.disconnect();
           env.disconnect();
         } catch (_e) {}
       };
-      osc.start(t);
-      osc.stop(stopT);
+      osc1.start(t);
+      osc2.start(t);
+      osc1.stop(stopT);
+      osc2.stop(stopT);
     }
 
     function pitchLabelToMidi(label) {

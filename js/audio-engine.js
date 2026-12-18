@@ -426,33 +426,34 @@ export class AudioEngine {
 
   triggerVocalNote(midi, startTime, durationSec, peakGain) {
     const ctx = this.ctx;
+    const t0 = Math.max(startTime, ctx.currentTime + 0.004);
     const freq = midiToFreq(midi);
 
     const osc1 = ctx.createOscillator();
     osc1.type = 'triangle';
-    osc1.frequency.setValueAtTime(freq, startTime);
+    osc1.frequency.setValueAtTime(freq, t0);
 
     const osc2 = ctx.createOscillator();
     osc2.type = 'sawtooth';
-    osc2.frequency.setValueAtTime(freq, startTime);
+    osc2.frequency.setValueAtTime(freq, t0);
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(Math.min(2600, freq * 3.8), startTime);
+    filter.frequency.setValueAtTime(Math.min(2600, freq * 3.8), t0);
 
     const trackedNodes = [osc1, osc2];
     // Subtle vibrato on sustained notes
     if (durationSec > 0.35) {
       const lfo = ctx.createOscillator();
       const lfoGain = ctx.createGain();
-      lfo.frequency.setValueAtTime(5.2, startTime);
-      lfoGain.gain.setValueAtTime(0, startTime);
-      lfoGain.gain.linearRampToValueAtTime(freq * 0.006, startTime + Math.min(0.28, durationSec * 0.5));
+      lfo.frequency.setValueAtTime(5.2, t0);
+      lfoGain.gain.setValueAtTime(0, t0);
+      lfoGain.gain.linearRampToValueAtTime(freq * 0.006, t0 + Math.min(0.28, durationSec * 0.5));
       lfo.connect(lfoGain);
       lfoGain.connect(osc1.frequency);
       lfoGain.connect(osc2.frequency);
-      lfo.start(startTime);
-      lfo.stop(startTime + durationSec + 0.06);
+      lfo.start(t0);
+      lfo.stop(t0 + durationSec + 0.06);
       trackedNodes.push(lfo);
     }
 
@@ -462,10 +463,11 @@ export class AudioEngine {
     const env = ctx.createGain();
     const attack = Math.min(0.035, durationSec * 0.25);
     const release = Math.min(0.06, durationSec * 0.3);
-    env.gain.setValueAtTime(0.0001, startTime);
-    env.gain.linearRampToValueAtTime(peakGain, startTime + attack);
-    env.gain.setValueAtTime(peakGain * 0.88, startTime + Math.max(attack, durationSec - release));
-    env.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec + 0.04);
+    const releaseStart = t0 + Math.max(attack, durationSec - release);
+    env.gain.setValueAtTime(0.0001, t0);
+    env.gain.linearRampToValueAtTime(peakGain, t0 + attack);
+    env.gain.linearRampToValueAtTime(peakGain * 0.88, releaseStart);
+    env.gain.exponentialRampToValueAtTime(0.0001, t0 + durationSec + 0.04);
 
     osc1.connect(filter);
     osc2.connect(mix2);
@@ -473,45 +475,46 @@ export class AudioEngine {
     filter.connect(env);
     env.connect(this.compressor);
 
-    osc1.start(startTime);
-    osc2.start(startTime);
-    osc1.stop(startTime + durationSec + 0.06);
-    osc2.stop(startTime + durationSec + 0.06);
-    this.trackVoice(trackedNodes, env, startTime);
+    osc1.start(t0);
+    osc2.start(t0);
+    osc1.stop(t0 + durationSec + 0.06);
+    osc2.stop(t0 + durationSec + 0.06);
+    this.trackVoice(trackedNodes, env, t0);
   }
 
   triggerPianoNote(midi, startTime, durationSec, peakGain) {
     const ctx = this.ctx;
+    const t0 = Math.max(startTime, ctx.currentTime + 0.004);
     const freq = midiToFreq(midi);
 
     const osc1 = ctx.createOscillator();
     osc1.type = 'triangle';
-    osc1.frequency.setValueAtTime(freq, startTime);
+    osc1.frequency.setValueAtTime(freq, t0);
 
     const osc2 = ctx.createOscillator();
     osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(freq * 2, startTime);
+    osc2.frequency.setValueAtTime(freq * 2, t0);
 
     const overtoneGain = ctx.createGain();
-    overtoneGain.gain.setValueAtTime(0.28, startTime);
-    overtoneGain.gain.exponentialRampToValueAtTime(0.02, startTime + Math.min(0.35, durationSec));
+    overtoneGain.gain.setValueAtTime(0.28, t0);
+    overtoneGain.gain.exponentialRampToValueAtTime(0.02, t0 + Math.min(0.35, durationSec));
 
     const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0001, startTime);
-    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.008);
-    env.gain.exponentialRampToValueAtTime(Math.max(0.0002, peakGain * 0.25), startTime + Math.min(durationSec, 0.9));
-    env.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec + 0.08);
+    env.gain.setValueAtTime(0.0001, t0);
+    env.gain.linearRampToValueAtTime(peakGain, t0 + 0.012);
+    env.gain.exponentialRampToValueAtTime(Math.max(0.0002, peakGain * 0.25), t0 + Math.min(durationSec, 0.9));
+    env.gain.exponentialRampToValueAtTime(0.0001, t0 + durationSec + 0.08);
 
     osc1.connect(env);
     osc2.connect(overtoneGain);
     overtoneGain.connect(env);
     env.connect(this.compressor);
 
-    osc1.start(startTime);
-    osc2.start(startTime);
-    osc1.stop(startTime + durationSec + 0.1);
-    osc2.stop(startTime + durationSec + 0.1);
-    this.trackVoice([osc1, osc2], env, startTime);
+    osc1.start(t0);
+    osc2.start(t0);
+    osc1.stop(t0 + durationSec + 0.1);
+    osc2.stop(t0 + durationSec + 0.1);
+    this.trackVoice([osc1, osc2], env, t0);
   }
 
   triggerClick(startTime, isAccent) {
