@@ -179,7 +179,7 @@
     <!-- 5. Collapsible Advanced Settings -->
     <details id="advancedDrawer" class="card drawer-card">
       <summary class="drawer-summary">
-        <span>⚙️ 進階設定（主題、移調、詳細速度、和弦、混音）</span>
+        <span>⚙️ 進階設定（防休眠、主題、移調、和弦、混音）</span>
       </summary>
       <div class="drawer-body advanced-stack">
         <!-- Theme Selector -->
@@ -193,6 +193,20 @@
             <button class="theme-seg-btn" data-theme-opt="dark" type="button">深色模式</button>
             <button class="theme-seg-btn" data-theme-opt="light" type="button">淺色模式</button>
           </div>
+        </div>
+
+        <!-- Screen Wake Lock -->
+        <div class="sub-section">
+          <div class="card-head">
+            <h3>防止螢幕休眠</h3>
+            <div class="head-actions">
+              <span id="wakeLockStatusBadge" class="pill">待啟用</span>
+              <button id="wakeLockToggleBtn" class="toggle-chip active" type="button" aria-pressed="true">
+                防休眠：開
+              </button>
+            </div>
+          </div>
+          <p class="hint-text">練唱期間保持手機螢幕恆亮（預設開啟）。</p>
         </div>
 
         <!-- Tempo & Transpose -->

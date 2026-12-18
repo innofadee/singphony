@@ -41,6 +41,8 @@ class SingphonyApp {
     this.largeTextMode = false;
     this.showHiddenSongs = false;
     this.themeMode = 'auto';
+    this.wakeLockEnabled = true;
+    this.wakeLockSentinel = null;
     this.brandTapCount = 0;
     this.brandTapTimer = null;
     this.modalGuardUntil = 0;
@@ -48,6 +50,7 @@ class SingphonyApp {
     try {
       this.largeTextMode = localStorage.getItem('singphony_large_text') === '1';
       this.showHiddenSongs = localStorage.getItem('singphony_show_hidden') === '1';
+      this.wakeLockEnabled = localStorage.getItem('singphony_wake_lock') !== '0';
       const savedTheme = localStorage.getItem('singphony_theme');
       if (savedTheme === 'auto' || savedTheme === 'dark' || savedTheme === 'light') {
         this.themeMode = savedTheme;
@@ -56,12 +59,15 @@ class SingphonyApp {
       this.largeTextMode = false;
       this.showHiddenSongs = false;
       this.themeMode = 'auto';
+      this.wakeLockEnabled = true;
     }
 
     this.el = {
       themeColorMeta: document.getElementById('themeColorMeta'),
       themeModeBadge: document.getElementById('themeModeBadge'),
       themeModeBar: document.getElementById('themeModeBar'),
+      wakeLockToggleBtn: document.getElementById('wakeLockToggleBtn'),
+      wakeLockStatusBadge: document.getElementById('wakeLockStatusBadge'),
       launchSplash: document.getElementById('launchSplash'),
       brandSecretTrigger: document.getElementById('brandSecretTrigger'),
       secretStatusPill: document.getElementById('secretStatusPill'),
@@ -137,6 +143,7 @@ class SingphonyApp {
     this.applyLargeTextMode(this.largeTextMode, false);
     this.syncSecretBrandUI();
     this.bindEvents();
+    this.initWakeLock();
     this.bindMeasureGridDrag();
     this.registerServiceWorker();
     this.initLaunchSplash();
@@ -178,6 +185,9 @@ class SingphonyApp {
     this.engine.onStateChange = (playing) => {
       this.el.playBtn.textContent = playing ? '⏸ 暫停' : '▶ 開始播放';
       this.el.playBtn.classList.toggle('playing', playing);
+      if (playing && this.wakeLockEnabled) {
+        this.requestWakeLock();
+      }
     };
 
     this.engine.onProgress = (info) => this.renderProgress(info);
@@ -269,6 +279,11 @@ class SingphonyApp {
         });
       });
     }
+    if (this.el.wakeLockToggleBtn) {
+      this.el.wakeLockToggleBtn.addEventListener('click', () => {
+        this.setWakeLockEnabled(!this.wakeLockEnabled, true);
+      });
+    }
     if (window.matchMedia) {
       const mq = window.matchMedia('(prefers-color-scheme: light)');
       const onOsThemeChange = () => {
@@ -347,6 +362,136 @@ class SingphonyApp {
         // Ignore storage restrictions
       }
     }
+  }
+
+  isWakeLockSupported() {
+    return (
+      typeof navigator !== 'undefined' &&
+      'wakeLock' in navigator &&
+      typeof navigator.wakeLock?.request === 'function'
+    );
+  }
+
+  updateWakeLockUI() {
+    const btn = this.el.wakeLockToggleBtn;
+    const badge = this.el.wakeLockStatusBadge;
+    const supported = this.isWakeLockSupported();
+
+    if (!supported) {
+      if (btn) {
+        btn.disabled = true;
+        btn.classList.remove('active');
+        btn.setAttribute('aria-pressed', 'false');
+        btn.textContent = '防休眠：不支援';
+      }
+      if (badge) badge.textContent = '瀏覽器不支援';
+      return;
+    }
+
+    const active = Boolean(this.wakeLockEnabled);
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      btn.textContent = active ? '防休眠：開' : '防休眠：關';
+    }
+    if (badge) {
+      if (!active) {
+        badge.textContent = '已關閉';
+      } else if (this.wakeLockSentinel && !this.wakeLockSentinel.released) {
+        badge.textContent = '恆亮中';
+      } else {
+        badge.textContent = '待啟用';
+      }
+    }
+  }
+
+  async requestWakeLock() {
+    if (!this.wakeLockEnabled || !this.isWakeLockSupported()) {
+      this.updateWakeLockUI();
+      return false;
+    }
+    if (document.visibilityState !== 'visible') {
+      this.updateWakeLockUI();
+      return false;
+    }
+    if (this.wakeLockSentinel && !this.wakeLockSentinel.released) {
+      this.updateWakeLockUI();
+      return true;
+    }
+    try {
+      const sentinel = await navigator.wakeLock.request('screen');
+      if (!this.wakeLockEnabled) {
+        await sentinel.release().catch(() => {});
+        this.updateWakeLockUI();
+        return false;
+      }
+      this.wakeLockSentinel = sentinel;
+      sentinel.addEventListener('release', () => {
+        if (this.wakeLockSentinel === sentinel) {
+          this.wakeLockSentinel = null;
+          this.updateWakeLockUI();
+        }
+      });
+      this.updateWakeLockUI();
+      return true;
+    } catch {
+      this.updateWakeLockUI();
+      return false;
+    }
+  }
+
+  async releaseWakeLock() {
+    const sentinel = this.wakeLockSentinel;
+    this.wakeLockSentinel = null;
+    if (sentinel) {
+      try {
+        await sentinel.release();
+      } catch {
+        // Ignore release errors
+      }
+    }
+    this.updateWakeLockUI();
+  }
+
+  setWakeLockEnabled(enabled, persist = true) {
+    this.wakeLockEnabled = Boolean(enabled);
+    if (persist) {
+      try {
+        localStorage.setItem('singphony_wake_lock', this.wakeLockEnabled ? '1' : '0');
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+    if (this.wakeLockEnabled) {
+      this.requestWakeLock();
+    } else {
+      this.releaseWakeLock();
+    }
+    this.updateWakeLockUI();
+  }
+
+  initWakeLock() {
+    this.updateWakeLockUI();
+    if (!this.isWakeLockSupported()) return;
+
+    if (this.wakeLockEnabled) {
+      this.requestWakeLock();
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && this.wakeLockEnabled) {
+        this.requestWakeLock();
+      }
+    });
+
+    const retryOnGesture = () => {
+      if (this.wakeLockEnabled && (!this.wakeLockSentinel || this.wakeLockSentinel.released)) {
+        this.requestWakeLock();
+      }
+    };
+    window.addEventListener('pointerdown', retryOnGesture, { passive: true });
+    window.addEventListener('keydown', retryOnGesture, { passive: true });
   }
 
   openSongModal(show) {
