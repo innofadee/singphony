@@ -1,6 +1,16 @@
 {
   "songs": [
     {
+      "id": "song-20261218030926",
+      "title": "讚美三一上帝",
+      "subtitle": "1 聲部 · 29 小節",
+      "defaultBpm": 68,
+      "partsCount": 1,
+      "measuresCount": 29,
+      "file": "library/song-20261218030926.musicxml",
+      "updatedAt": "2026-12-18T03:09:26.556131+00:00"
+    },
+    {
       "id": "song-20261218030847",
       "title": "保守我心",
       "subtitle": "1 聲部 · 36 小節",
