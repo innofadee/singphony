@@ -8,7 +8,8 @@
       "partsCount": 1,
       "measuresCount": 29,
       "file": "library/song-20261218030926.musicxml",
-      "updatedAt": "2026-12-18T03:09:26.556131+00:00"
+      "updatedAt": "2026-12-18T03:17:05.752158+00:00",
+      "hidden": true
     },
     {
       "id": "song-20261218030847",
@@ -18,7 +19,8 @@
       "partsCount": 1,
       "measuresCount": 36,
       "file": "library/song-20261218030847.musicxml",
-      "updatedAt": "2026-12-18T03:08:47.469726+00:00"
+      "updatedAt": "2026-12-18T03:17:05.751915+00:00",
+      "hidden": true
     },
     {
       "id": "song-20261218030705",
