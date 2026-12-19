@@ -1,6 +1,17 @@
 {
   "songs": [
     {
+      "id": "song-20261219153921",
+      "title": "一生的恩惠",
+      "subtitle": "1 聲部 · 38 小節",
+      "defaultBpm": 60,
+      "partsCount": 1,
+      "measuresCount": 38,
+      "file": "library/song-20261219153921.musicxml",
+      "updatedAt": "2026-12-19T15:39:21.501062+00:00",
+      "hidden": true
+    },
+    {
       "id": "song-20261219153722",
       "title": "恢復我",
       "subtitle": "1 聲部 · 47 小節",
