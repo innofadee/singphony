@@ -1,6 +1,17 @@
 {
   "songs": [
     {
+      "id": "song-20261219153722",
+      "title": "恢復我",
+      "subtitle": "1 聲部 · 47 小節",
+      "defaultBpm": 60,
+      "partsCount": 1,
+      "measuresCount": 47,
+      "file": "library/song-20261219153722.musicxml",
+      "updatedAt": "2026-12-19T15:37:22.864491+00:00",
+      "hidden": true
+    },
+    {
       "id": "song-20261218052118",
       "title": "保守我心",
       "subtitle": "1 聲部 · 36 小節",
