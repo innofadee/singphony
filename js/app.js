@@ -1,7 +1,7 @@
-import { AudioEngine } from './audio-engine.js?v=45';
+import { AudioEngine } from './audio-engine.js?v=62';
 import { inferChordsForScore, keyFifthsToRootPc, pcToName } from './chord-engine.js?v=45';
 import { parseMusicXML } from './musicxml-parser.js?v=45';
-import { ScoreView } from './score-view.js?v=54';
+import { ScoreView } from './score-view.js?v=62';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const SOLFEGE_MOVABLE = ['Do', 'Di', 'Re', 'Me', 'Mi', 'Fa', 'Fi', 'Sol', 'Le', 'La', 'Te', 'Ti'];
@@ -40,6 +40,7 @@ class SingphonyApp {
     this.spotlightPartId = null;
     this.activeXmlText = '';
     this.viewMode = 'grid';
+    this.harmonyBarOpen = false;
     this.showScoreSolfege = true;
     try {
       const savedSol = localStorage.getItem('singphony_show_solfege');
@@ -120,6 +121,16 @@ class SingphonyApp {
       osmdContainer: document.getElementById('osmdContainer'),
       scoreMeasureHighlight: document.getElementById('scoreMeasureHighlight'),
       scorePlayhead: document.getElementById('scorePlayhead'),
+      harmonyBar: document.getElementById('harmonyBar'),
+      harmonyDrawerBtn: document.getElementById('harmonyDrawerBtn'),
+      harmonyLowBtn: document.getElementById('harmonyLowBtn'),
+      harmonyHighBtn: document.getElementById('harmonyHighBtn'),
+      harmonyStyleBtn: document.getElementById('harmonyStyleBtn'),
+      harmonyFocusGroup: document.getElementById('harmonyFocusGroup'),
+      harmonyFocusAllBtn: document.getElementById('harmonyFocusAllBtn'),
+      harmonyFocusMelBtn: document.getElementById('harmonyFocusMelBtn'),
+      harmonyFocusLowBtn: document.getElementById('harmonyFocusLowBtn'),
+      harmonyFocusHighBtn: document.getElementById('harmonyFocusHighBtn'),
       beatDots: document.getElementById('beatDots'),
       bpmInlineVal: document.getElementById('bpmInlineVal'),
       timeSigBadge: document.getElementById('timeSigBadge'),
@@ -252,6 +263,39 @@ class SingphonyApp {
     });
     this.el.scoreZoomOutBtn?.addEventListener('click', () => this.scoreView?.setZoom(this.scoreView.zoom - 0.1));
     this.el.scoreZoomInBtn?.addEventListener('click', () => this.scoreView?.setZoom(this.scoreView.zoom + 0.1));
+    this.el.harmonyDrawerBtn?.addEventListener('click', () => {
+      this.harmonyBarOpen = !this.harmonyBarOpen;
+      this.el.harmonyBar?.classList.toggle('hidden', !this.harmonyBarOpen);
+      this.el.harmonyDrawerBtn.setAttribute('aria-expanded', String(this.harmonyBarOpen));
+      const anyOn = this.engine.harmonyLow || this.engine.harmonyHigh;
+      const baseLbl = anyOn
+        ? `${this.engine.harmonyLow && this.engine.harmonyHigh ? '低+高' : this.engine.harmonyLow ? '低' : '高'}`
+        : '和音';
+      this.el.harmonyDrawerBtn.textContent = `${baseLbl} ${this.harmonyBarOpen ? '◂' : '▸'}`;
+      this.el.harmonyDrawerBtn.classList.toggle('active', this.harmonyBarOpen || anyOn);
+    });
+    this.el.harmonyLowBtn?.addEventListener('click', () =>
+      this.setHarmony(!this.engine.harmonyLow, this.engine.harmonyHigh, this.engine.harmonyFocus)
+    );
+    this.el.harmonyHighBtn?.addEventListener('click', () =>
+      this.setHarmony(this.engine.harmonyLow, !this.engine.harmonyHigh, this.engine.harmonyFocus)
+    );
+    this.el.harmonyStyleBtn?.addEventListener('click', () => {
+      const nextStyle = this.engine.harmonyStyle === 'modern' ? 'classic' : 'modern';
+      this.setHarmony(this.engine.harmonyLow, this.engine.harmonyHigh, this.engine.harmonyFocus, nextStyle);
+    });
+    this.el.harmonyFocusAllBtn?.addEventListener('click', () =>
+      this.setHarmony(this.engine.harmonyLow, this.engine.harmonyHigh, 'all')
+    );
+    this.el.harmonyFocusMelBtn?.addEventListener('click', () =>
+      this.setHarmony(this.engine.harmonyLow, this.engine.harmonyHigh, 'melody')
+    );
+    this.el.harmonyFocusLowBtn?.addEventListener('click', () =>
+      this.setHarmony(this.engine.harmonyLow, this.engine.harmonyHigh, 'low')
+    );
+    this.el.harmonyFocusHighBtn?.addEventListener('click', () =>
+      this.setHarmony(this.engine.harmonyLow, this.engine.harmonyHigh, 'high')
+    );
     if (this.viewMode === 'score') {
       this.setViewMode('score', false);
     }
@@ -814,6 +858,16 @@ class SingphonyApp {
     this.pickLoopStep = 0;
     this.lastActiveMeasureIdx = -1;
     this.spotlightPartId = null;
+    this.harmonyBarOpen = false;
+    this.setHarmony(false, false, 'all', 'classic', false);
+    const isSingleVoice = score.parts.length === 1;
+    if (this.el.harmonyDrawerBtn) {
+      this.el.harmonyDrawerBtn.classList.toggle('hidden', !isSingleVoice);
+      this.el.harmonyDrawerBtn.setAttribute('aria-expanded', 'false');
+    }
+    if (this.el.harmonyBar) {
+      this.el.harmonyBar.classList.add('hidden');
+    }
     if (this.el.loopSettingsDrawer) this.el.loopSettingsDrawer.open = false;
 
     this.el.scoreTitle.textContent = score.title;
@@ -826,6 +880,25 @@ class SingphonyApp {
 
     this.updateBpm(Number(localStorage.getItem('singphony_last_bpm')) || score.defaultBpm, false);
     this.updateTranspose(0);
+
+    // Restore previously chosen choir/vocal part (or harmony settings) for this song
+    if (score.parts.length >= 2 && this.activeSongId) {
+      try {
+        const savedMap = JSON.parse(localStorage.getItem('singphony_part_by_song') || '{}');
+        const savedPartId = savedMap?.[this.activeSongId];
+        if (savedPartId && score.parts.some((p) => p.id === savedPartId)) {
+          this.applySpotlight(savedPartId);
+        }
+      } catch {}
+    } else if (score.parts.length === 1 && this.activeSongId) {
+      try {
+        const hMap = JSON.parse(localStorage.getItem('singphony_harmony_by_song') || '{}');
+        const savedH = hMap?.[this.activeSongId];
+        if (savedH && typeof savedH === 'object') {
+          this.setHarmony(savedH.low, savedH.high, savedH.focus || 'all', savedH.style || 'classic', false);
+        }
+      } catch {}
+    }
     this.syncLoopInputs();
     this.updatePickLoopUI();
     this.renderSpotlight();
@@ -990,6 +1063,14 @@ class SingphonyApp {
   applySpotlight(partId) {
     if (!this.score) return;
     this.spotlightPartId = partId;
+    if (this.activeSongId && this.score?.parts?.length >= 2) {
+      try {
+        const savedMap = JSON.parse(localStorage.getItem('singphony_part_by_song') || '{}');
+        if (partId === null) delete savedMap[this.activeSongId];
+        else savedMap[this.activeSongId] = partId;
+        localStorage.setItem('singphony_part_by_song', JSON.stringify(savedMap));
+      } catch {}
+    }
     if (this.viewMode === 'score') this.renderActiveScoreView();
     if (partId === null) {
       this.score.parts.forEach((p) => {
@@ -1628,6 +1709,81 @@ class SingphonyApp {
     return cellEntries;
   }
 
+  setHarmony(lowOn, highOn, focus = 'all', style = this.engine.harmonyStyle, persist = true) {
+    this.engine.setHarmony(lowOn, highOn, focus, style);
+    const lOn = this.engine.harmonyLow;
+    const hOn = this.engine.harmonyHigh;
+    const curFocus = this.engine.harmonyFocus;
+    const curStyle = this.engine.harmonyStyle;
+    const anyOn = lOn || hOn;
+
+    if (persist && this.activeSongId && this.score?.parts?.length === 1) {
+      try {
+        const hMap = JSON.parse(localStorage.getItem('singphony_harmony_by_song') || '{}');
+        if (!anyOn && curStyle === 'classic') {
+          delete hMap[this.activeSongId];
+        } else {
+          hMap[this.activeSongId] = { low: lOn, high: hOn, focus: curFocus, style: curStyle };
+        }
+        localStorage.setItem('singphony_harmony_by_song', JSON.stringify(hMap));
+      } catch {}
+    }
+
+    this.el.harmonyLowBtn?.classList.toggle('active', lOn);
+    this.el.harmonyLowBtn?.setAttribute('aria-pressed', String(lOn));
+    this.el.harmonyHighBtn?.classList.toggle('active', hOn);
+    this.el.harmonyHighBtn?.setAttribute('aria-pressed', String(hOn));
+
+    if (this.el.harmonyStyleBtn) {
+      this.el.harmonyStyleBtn.classList.toggle('hidden', !anyOn);
+      this.el.harmonyStyleBtn.classList.toggle('is-modern', curStyle === 'modern');
+      this.el.harmonyStyleBtn.textContent = curStyle === 'modern' ? '現代' : '經典';
+    }
+    if (this.el.harmonyDrawerBtn) {
+      const baseLbl = anyOn ? (lOn && hOn ? '低+高' : lOn ? '低' : '高') : '和音';
+      this.el.harmonyDrawerBtn.textContent = `${baseLbl} ${this.harmonyBarOpen ? '◂' : '▸'}`;
+      this.el.harmonyDrawerBtn.classList.toggle('active', this.harmonyBarOpen || anyOn);
+    }
+    if (this.score?.parts?.length === 1 && this.el.activePartPill) {
+      this.el.activePartPill.classList.toggle('hidden', !anyOn);
+      if (anyOn) {
+        const focusLbl =
+          curFocus === 'low'
+            ? '低音譜'
+            : curFocus === 'high'
+            ? '高音譜'
+            : curFocus === 'melody'
+            ? '主旋律'
+            : lOn && hOn
+            ? '低+高'
+            : lOn
+            ? '低和音'
+            : '高和音';
+        this.el.activePartPill.textContent = focusLbl;
+      }
+    }
+
+    if (this.el.harmonyFocusGroup) {
+      this.el.harmonyFocusGroup.classList.toggle('hidden', !anyOn);
+    }
+    this.el.harmonyFocusAllBtn?.classList.toggle('active', curFocus === 'all');
+    this.el.harmonyFocusMelBtn?.classList.toggle('active', curFocus === 'melody');
+    if (this.el.harmonyFocusLowBtn) {
+      this.el.harmonyFocusLowBtn.classList.toggle('hidden', !lOn);
+      this.el.harmonyFocusLowBtn.classList.toggle('active', curFocus === 'low');
+    }
+    if (this.el.harmonyFocusHighBtn) {
+      this.el.harmonyFocusHighBtn.classList.toggle('hidden', !hOn);
+      this.el.harmonyFocusHighBtn.classList.toggle('active', curFocus === 'high');
+    }
+
+    if (this.score) {
+      this.lastSingingGridKey = '';
+      this.engine.emitProgress(this.engine.getCurrentBeat());
+      if (this.viewMode === 'score') this.renderActiveScoreView();
+    }
+  }
+
   getSpotlightPartIndex() {
     if (!this.score || !this.spotlightPartId) return -1;
     return this.score.parts.findIndex((p) => p.id === this.spotlightPartId);
@@ -1636,13 +1792,22 @@ class SingphonyApp {
   renderActiveScoreView() {
     if (!this.scoreView || !this.activeXmlText || !this.score) return;
     const renderKey = `${this.activeSongId || 'local'}:${this.activeXmlText.length}`;
+    const isSingle = this.score.parts?.length === 1;
+    const hFocus = this.engine.harmonyFocus;
+    const overrideKey =
+      isSingle && (hFocus === 'low' || hFocus === 'high')
+        ? `${hFocus}:${this.engine.harmonyStyle}`
+        : 'melody';
+    const overrideNotes = overrideKey !== 'melody' ? this.engine.getHarmonyNotes(hFocus) : null;
     this.scoreView.ensureRendered(
       this.activeXmlText,
       renderKey,
       (this.score.parts?.length || 1) > 1,
       this.engine.transpose || 0,
       this.getSpotlightPartIndex(),
-      this.showScoreSolfege
+      this.showScoreSolfege,
+      overrideNotes,
+      overrideKey
     );
   }
 
@@ -1724,6 +1889,10 @@ class SingphonyApp {
       this.score.measures.length,
       this.engine.transpose,
       this.spotlightPartId ?? 'all',
+      this.engine.harmonyLow ? 1 : 0,
+      this.engine.harmonyHigh ? 1 : 0,
+      this.engine.harmonyFocus,
+      this.engine.harmonyStyle,
       timeline.length,
     ].join('|');
 

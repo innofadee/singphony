@@ -2283,3 +2283,111 @@ body.large-text-mode .btn-play {
   border-right: 6px solid transparent;
   border-top: 8px solid #f97316;
 }
+
+.harmony-inline-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: 4px;
+}
+
+.harmony-drawer-trigger {
+  margin-right: 0;
+  flex-shrink: 0;
+}
+
+.harmony-hdrawer {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  max-width: min(52vw, 420px);
+}
+
+.harmony-hdrawer::-webkit-scrollbar {
+  display: none;
+}
+
+.harmony-hdrawer.hidden {
+  display: none;
+}
+
+.harmony-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+  margin-right: 1px;
+}
+
+.harmony-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.harmony-btn.active {
+  background: rgba(52, 211, 153, 0.2);
+  border-color: rgba(52, 211, 153, 0.65);
+  color: var(--text);
+}
+
+.harmony-focus-group {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+
+.harmony-focus-group.hidden,
+.harmony-focus-btn.hidden {
+  display: none;
+}
+
+.harmony-focus-btn.active {
+  background: rgba(96, 165, 250, 0.22);
+  border-color: rgba(96, 165, 250, 0.65);
+  color: var(--text);
+}
+
+.harmony-style-btn.hidden {
+  display: none;
+}
+
+.harmony-style-btn.is-modern {
+  background: rgba(244, 114, 182, 0.2);
+  border-color: rgba(244, 114, 182, 0.65);
+  color: var(--text);
+}
+
+@media (max-width: 640px) {
+  .harmony-inline-wrap {
+    flex-wrap: wrap;
+    width: 100%;
+    margin-left: 0;
+    margin-top: 2px;
+  }
+
+  .harmony-hdrawer {
+    flex: 1 1 100%;
+    max-width: 100%;
+    padding: 4px 8px;
+  }
+}

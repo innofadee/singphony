@@ -1,4 +1,5 @@
 import { chordToMidiNotes } from './chord-engine.js';
+import { generateHarmonyNotes } from './harmony-engine.js?v=58';
 
 function midiToFreq(midi) {
   return 440 * Math.pow(2, (midi - 69) / 12);
@@ -23,6 +24,12 @@ export class AudioEngine {
     this.chordBackingEnabled = true;
     this.chordPattern = 'block'; // 'block' | 'pulse' | 'arp'
     this.chordVolume = 0.65;
+
+    this.harmonyLow = false;
+    this.harmonyHigh = false;
+    this.harmonyFocus = 'all'; // 'all' | 'melody' | 'low' | 'high'
+    this.harmonyStyle = 'classic'; // 'classic' | 'modern'
+    this._cachedHarmonyCache = new Map();
 
     this.isPlaying = false;
     this.anchorAudioTime = 0;
@@ -67,6 +74,33 @@ export class AudioEngine {
     this.loopEndMeasure = Math.max(0, (score?.measures.length || 1) - 1);
     this._cachedTimelineKey = '';
     this._cachedTimeline = [];
+    this._cachedHarmonyCache.clear();
+  }
+
+  setHarmony(lowOn = false, highOn = false, focus = 'all', style = this.harmonyStyle) {
+    this.harmonyLow = Boolean(lowOn);
+    this.harmonyHigh = Boolean(highOn);
+    this.harmonyStyle = style === 'modern' ? 'modern' : 'classic';
+    const validFocus =
+      focus === 'low' && this.harmonyLow
+        ? 'low'
+        : focus === 'high' && this.harmonyHigh
+        ? 'high'
+        : focus === 'melody' && (this.harmonyLow || this.harmonyHigh)
+        ? 'melody'
+        : 'all';
+    this.harmonyFocus = validFocus;
+    this._cachedTimelineKey = '';
+  }
+
+  getHarmonyNotes(direction = 'low') {
+    if (!this.score || this.score.parts.length !== 1) return [];
+    if (direction !== 'low' && direction !== 'high') return [];
+    const key = `${this.score.title}:${this.score.parts[0].notes.length}:${direction}:${this.harmonyStyle}`;
+    if (this._cachedHarmonyCache.has(key)) return this._cachedHarmonyCache.get(key);
+    const notes = generateHarmonyNotes(this.score, direction, this.harmonyStyle);
+    this._cachedHarmonyCache.set(key, notes);
+    return notes;
   }
 
   getLoopRangeBeats() {
@@ -310,6 +344,11 @@ export class AudioEngine {
     const anySolo = this.score.parts.some((p) => p.solo);
 
     // Part notes
+    const isSingleVoice = this.score.parts.length === 1;
+    const hasAnyHarmony = isSingleVoice && (this.harmonyLow || this.harmonyHigh);
+    const melScale =
+      !hasAnyHarmony || this.harmonyFocus === 'all' || this.harmonyFocus === 'melody' ? 1.0 : 0.08;
+
     this.score.parts.forEach((part) => {
       const audible = anySolo ? part.solo : !part.muted;
       if (!audible || part.volume <= 0.01) return;
@@ -320,7 +359,7 @@ export class AudioEngine {
           const t = this.beatToTime(n.startBeat);
           const durSec = Math.max(0.06, n.durationBeats * secPerBeat * 0.96);
           const midi = Math.max(24, Math.min(108, n.midi + this.transpose));
-          const gain = part.volume * n.velocity * (part.role === 'vocal' ? 0.34 : 0.24);
+          const gain = part.volume * melScale * n.velocity * (part.role === 'vocal' ? 0.34 : 0.24);
           if (part.role === 'vocal') {
             this.triggerVocalNote(midi, t, durSec, gain);
           } else {
@@ -329,6 +368,33 @@ export class AudioEngine {
         }
       }
     });
+
+    if (hasAnyHarmony) {
+      const schedH = (dir, scale) => {
+        if (scale <= 0.01) return;
+        const hNotes = this.getHarmonyNotes(dir);
+        for (let i = 0; i < hNotes.length; i += 1) {
+          const n = hNotes[i];
+          if (n.startBeat >= fromBeat - 1e-5 && n.startBeat < toBeat - 1e-5) {
+            const t = this.beatToTime(n.startBeat);
+            const durSec = Math.max(0.06, n.durationBeats * secPerBeat * 0.96);
+            const midi = Math.max(24, Math.min(108, n.midi + this.transpose));
+            const gain = scale * n.velocity * 0.34;
+            this.triggerVocalNote(midi, t, durSec, gain);
+          }
+        }
+      };
+      if (this.harmonyLow) {
+        const lowScale =
+          this.harmonyFocus === 'low' ? 1.0 : this.harmonyFocus === 'all' ? 0.72 : 0.06;
+        schedH('low', lowScale);
+      }
+      if (this.harmonyHigh) {
+        const highScale =
+          this.harmonyFocus === 'high' ? 1.0 : this.harmonyFocus === 'all' ? 0.65 : 0.06;
+        schedH('high', highScale);
+      }
+    }
 
     // Chord backing + Metronome per measure
     this.score.measures.forEach((m) => {
@@ -624,11 +690,25 @@ export class AudioEngine {
 
   getGuideTimeline() {
     if (!this.score) return [];
-    const key = this.score.parts
-      .map((p) => `${p.solo ? 1 : 0}:${p.muted ? 1 : 0}:${p.volume.toFixed(2)}`)
-      .join('|');
+    const key =
+      this.score.parts
+        .map((p) => `${p.solo ? 1 : 0}:${p.muted ? 1 : 0}:${p.volume.toFixed(2)}`)
+        .join('|') +
+      `|h:${this.harmonyLow ? 1 : 0}:${this.harmonyHigh ? 1 : 0}:${this.harmonyFocus}:${this.harmonyStyle}`;
     if (key === this._cachedTimelineKey && this._cachedTimeline) {
       return this._cachedTimeline;
+    }
+    if (
+      this.score.parts.length === 1 &&
+      (this.harmonyFocus === 'low' || this.harmonyFocus === 'high')
+    ) {
+      const hNotes = this.getHarmonyNotes(this.harmonyFocus).map((item, idx) => ({
+        ...item,
+        index: idx,
+      }));
+      this._cachedTimelineKey = key;
+      this._cachedTimeline = hNotes;
+      return hNotes;
     }
     const anySolo = this.score.parts.some((p) => p.solo);
     const candidates = this.score.parts

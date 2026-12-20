@@ -31,24 +31,44 @@ function loadOSMD() {
 
 const STEP_TO_SEMITONE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const SOLFEGE_MOVABLE = ['Do', 'Di', 'Re', 'Me', 'Mi', 'Fa', 'Fi', 'Sol', 'Le', 'La', 'Te', 'Ti'];
+const SHARP_SPELL = [
+  ['C', 0], ['C', 1], ['D', 0], ['D', 1], ['E', 0], ['F', 0],
+  ['F', 1], ['G', 0], ['G', 1], ['A', 0], ['A', 1], ['B', 0],
+];
+const FLAT_SPELL = [
+  ['C', 0], ['D', -1], ['D', 0], ['E', -1], ['E', 0], ['F', 0],
+  ['G', -1], ['G', 0], ['A', -1], ['A', 0], ['B', -1], ['B', 0],
+];
 
 function fifthsToRootPc(fifths) {
   return ((fifths * 7) % 12 + 12) % 12;
 }
 
-function preprocessScoreXml(xmlText, { showSolfege = true } = {}) {
+function midiToPitchParts(midi, preferFlat) {
+  const pc = ((midi % 12) + 12) % 12;
+  const octave = Math.floor(midi / 12) - 1;
+  const [step, alter] = (preferFlat ? FLAT_SPELL : SHARP_SPELL)[pc];
+  return { step, alter, octave };
+}
+
+function preprocessScoreXml(xmlText, { showSolfege = true, overrideNotes = null } = {}) {
   try {
     const parser = new DOMParser();
     const doc = parser.parseFromString(xmlText, 'application/xml');
     if (doc.querySelector('parsererror')) return xmlText;
+    const ns = doc.documentElement.namespaceURI;
+    const hasOverride = Array.isArray(overrideNotes) && overrideNotes.length > 0;
+    const allParts = doc.querySelectorAll('part');
 
-    doc.querySelectorAll('part').forEach((part) => {
+    allParts.forEach((part, partIdx) => {
       let curKey = null;
       let curTime = null;
       let curClef = null;
       let curStaves = null;
       let curSymbol = null;
       let curFifths = 0;
+      let overrideCursor = 0;
+      let prevTiedMidi = null;
 
       part.querySelectorAll(':scope > measure').forEach((measure, mIdx) => {
         const attrs = measure.querySelector(':scope > attributes');
@@ -81,17 +101,47 @@ function preprocessScoreXml(xmlText, { showSolfege = true } = {}) {
           }
         }
 
-        if (!showSolfege) return;
+        const preferFlat = curFifths < 0;
         const rootPc = fifthsToRootPc(curFifths);
-        // Add movable-Do solfège as lyric #1 (ABOVE the actual lyric, shifted to #2)
+        // Apply harmony pitch replacement (for single-voice harmony learning score) + movable-Do solfège
         measure.querySelectorAll(':scope > note').forEach((note) => {
           if (note.querySelector(':scope > rest') || note.querySelector(':scope > chord')) return;
-          // Skip tie-stop continuations
           const tieEls = Array.from(note.querySelectorAll(':scope > tie, :scope > notations > tied'));
-          if (tieEls.some((t) => t.getAttribute('type') === 'stop')) return;
-
+          const isTieStop = tieEls.some((t) => t.getAttribute('type') === 'stop');
           const pitch = note.querySelector(':scope > pitch');
           if (!pitch) return;
+
+          if (hasOverride && partIdx === 0) {
+            let targetMidi = null;
+            if (isTieStop && prevTiedMidi !== null) {
+              targetMidi = prevTiedMidi;
+            } else if (overrideCursor < overrideNotes.length) {
+              targetMidi = overrideNotes[overrideCursor].midi;
+              overrideCursor += 1;
+              prevTiedMidi = targetMidi;
+            }
+            if (targetMidi !== null) {
+              const { step, alter, octave } = midiToPitchParts(targetMidi, preferFlat);
+              const stepEl = pitch.querySelector(':scope > step') || doc.createElementNS(ns, 'step');
+              if (!stepEl.parentNode) pitch.appendChild(stepEl);
+              stepEl.textContent = step;
+              const octEl = pitch.querySelector(':scope > octave') || doc.createElementNS(ns, 'octave');
+              if (!octEl.parentNode) pitch.appendChild(octEl);
+              octEl.textContent = String(octave);
+              let alterEl = pitch.querySelector(':scope > alter');
+              if (alter === 0) {
+                if (alterEl) alterEl.remove();
+              } else {
+                if (!alterEl) {
+                  alterEl = doc.createElementNS(ns, 'alter');
+                  pitch.insertBefore(alterEl, octEl);
+                }
+                alterEl.textContent = String(alter);
+              }
+            }
+          }
+
+          if (!showSolfege || isTieStop) return;
           const step = pitch.querySelector(':scope > step')?.textContent?.trim();
           const basePc = STEP_TO_SEMITONE[step];
           if (basePc === undefined) return;
@@ -101,15 +151,14 @@ function preprocessScoreXml(xmlText, { showSolfege = true } = {}) {
           const solName = SOLFEGE_MOVABLE[deg];
 
           const existingLyrics = Array.from(note.querySelectorAll(':scope > lyric'));
-          // Only attach solfège on staves that carry lyrics or single-staff vocal parts
           existingLyrics.forEach((lyr) => {
             const num = Number(lyr.getAttribute('number') || '1');
             lyr.setAttribute('number', String(num + 1));
           });
 
-          const solEl = doc.createElementNS(doc.documentElement.namespaceURI, 'lyric');
+          const solEl = doc.createElementNS(ns, 'lyric');
           solEl.setAttribute('number', '1');
-          const txtEl = doc.createElementNS(doc.documentElement.namespaceURI, 'text');
+          const txtEl = doc.createElementNS(ns, 'text');
           txtEl.textContent = solName;
           solEl.appendChild(txtEl);
           note.appendChild(solEl);
@@ -152,6 +201,7 @@ export class ScoreView {
     this.zoom = 1.0;
     this.showSolfege = true;
     this.renderedSolfege = true;
+    this.renderedOverrideKey = 'melody';
     this.measureRects = [];
     this.activeSourceIdx = -1;
     this.activeProgress = 0;
@@ -274,13 +324,16 @@ export class ScoreView {
     showPartNames = false,
     transpose = 0,
     spotlightPartIdx = -1,
-    showSolfege = true
+    showSolfege = true,
+    overrideNotes = null,
+    overrideKey = 'melody'
   ) {
     if (!this.containerEl || !xmlText) return;
     this.showSolfege = Boolean(showSolfege);
     const needLoad =
       this.renderedKey !== renderKey ||
       this.renderedSolfege !== this.showSolfege ||
+      this.renderedOverrideKey !== overrideKey ||
       !this.osmd;
     const needUpdate =
       needLoad ||
@@ -334,7 +387,10 @@ export class ScoreView {
       }
 
       if (needLoad) {
-        const cleanedXml = preprocessScoreXml(xmlText, { showSolfege: this.showSolfege });
+        const cleanedXml = preprocessScoreXml(xmlText, {
+          showSolfege: this.showSolfege,
+          overrideNotes,
+        });
         await this.osmd.load(cleanedXml);
       }
       this.applyComfortableSpacing();
@@ -349,6 +405,7 @@ export class ScoreView {
       this.osmd.render();
       this.renderedKey = renderKey;
       this.renderedSolfege = this.showSolfege;
+      this.renderedOverrideKey = overrideKey;
       this.renderedTranspose = transpose;
       this.renderedSpotlightIdx = spotlightPartIdx;
       this.renderedZoom = this.zoom;
@@ -470,17 +527,8 @@ export class ScoreView {
     this.highlightEl.classList.remove('hidden');
 
     if (this.playheadEl) {
-      if (this.isPlaying) {
-        const startX = Number.isFinite(r.noteLeft) ? r.noteLeft : r.left;
-        const spanW = Math.max(8, r.left + r.width - startX);
-        const px = startX + spanW * this.activeProgress;
-        this.playheadEl.style.left = `${Math.max(0, px - 2)}px`;
-        this.playheadEl.style.top = `${Math.max(0, r.top - 8)}px`;
-        this.playheadEl.style.height = `${r.height + 16}px`;
-        this.playheadEl.classList.remove('hidden');
-      } else {
-        this.playheadEl.classList.add('hidden');
-      }
+      // Keep moving linear playhead hidden so it never distracts when engraved spacing is non-linear
+      this.playheadEl.classList.add('hidden');
     }
 
     if (shouldScroll && this.viewportEl) {
