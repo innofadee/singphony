@@ -1,5 +1,5 @@
 import { chordToMidiNotes } from './chord-engine.js';
-import { generateHarmonyNotes } from './harmony-engine.js?v=58';
+import { generateHarmonyNotes } from './harmony-engine.js?v=65';
 
 function midiToFreq(midi) {
   return 440 * Math.pow(2, (midi - 69) / 12);

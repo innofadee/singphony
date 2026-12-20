@@ -51,13 +51,37 @@ function midiToPitchParts(midi, preferFlat) {
   return { step, alter, octave };
 }
 
-function preprocessScoreXml(xmlText, { showSolfege = true, overrideNotes = null } = {}) {
+function preprocessScoreXml(
+  xmlText,
+  { showSolfege = true, overrideNotes = null, scoreMeasures = null } = {}
+) {
   try {
     const parser = new DOMParser();
     const doc = parser.parseFromString(xmlText, 'application/xml');
     if (doc.querySelector('parsererror')) return xmlText;
     const ns = doc.documentElement.namespaceURI;
     const hasOverride = Array.isArray(overrideNotes) && overrideNotes.length > 0;
+
+    // Map each printed XML sourceMeasureIndex -> its FIRST expanded occurrence's harmony notes
+    // (immune to repeats, 1/2/3 endings, and D.S. al Fine!)
+    const harmonyBySourceMeasure = new Map();
+    if (hasOverride && Array.isArray(scoreMeasures)) {
+      const seenSource = new Map(); // srcIdx -> first expanded measureIndex
+      for (let i = 0; i < scoreMeasures.length; i += 1) {
+        const sm = scoreMeasures[i];
+        const sIdx = sm?.sourceIndex ?? i;
+        if (!seenSource.has(sIdx)) seenSource.set(sIdx, sm.index ?? i);
+      }
+      const firstExpToSrc = new Map();
+      seenSource.forEach((expIdx, srcIdx) => firstExpToSrc.set(expIdx, srcIdx));
+      overrideNotes.forEach((hn) => {
+        const srcIdx = firstExpToSrc.get(hn.measureIndex);
+        if (srcIdx === undefined) return;
+        if (!harmonyBySourceMeasure.has(srcIdx)) harmonyBySourceMeasure.set(srcIdx, []);
+        harmonyBySourceMeasure.get(srcIdx).push(hn);
+      });
+    }
+
     const allParts = doc.querySelectorAll('part');
 
     allParts.forEach((part, partIdx) => {
@@ -101,8 +125,40 @@ function preprocessScoreXml(xmlText, { showSolfege = true, overrideNotes = null 
           }
         }
 
+        // If a measure has >= 2 chord symbols over a single whole-rest, expand the rest into
+        // beat-sized rests so OSMD spaces each chord cleanly instead of jamming them together.
+        const mHarmonies = Array.from(measure.querySelectorAll(':scope > harmony'));
+        const mNotes = Array.from(measure.querySelectorAll(':scope > note'));
+        if (
+          mHarmonies.length >= 2 &&
+          mNotes.length === 1 &&
+          mNotes[0].querySelector(':scope > rest')
+        ) {
+          const wholeRest = mNotes[0];
+          const totalDur = Number(wholeRest.querySelector(':scope > duration')?.textContent || '0');
+          if (totalDur >= 4 && totalDur % 4 === 0) {
+            const qDur = totalDur / 4;
+            const insertRef = wholeRest.nextSibling;
+            wholeRest.remove();
+            for (let b = 0; b < 4; b += 1) {
+              const rNote = doc.createElementNS(ns, 'note');
+              rNote.appendChild(doc.createElementNS(ns, 'rest'));
+              const dEl = doc.createElementNS(ns, 'duration');
+              dEl.textContent = String(qDur);
+              rNote.appendChild(dEl);
+              const tEl = doc.createElementNS(ns, 'type');
+              tEl.textContent = 'quarter';
+              rNote.appendChild(tEl);
+              measure.insertBefore(rNote, insertRef);
+            }
+          }
+        }
+
         const preferFlat = curFifths < 0;
         const rootPc = fifthsToRootPc(curFifths);
+        const mHarmony = hasOverride && partIdx === 0 ? harmonyBySourceMeasure.get(mIdx) || null : null;
+        let mCursor = 0;
+
         // Apply harmony pitch replacement (for single-voice harmony learning score) + movable-Do solfège
         measure.querySelectorAll(':scope > note').forEach((note) => {
           if (note.querySelector(':scope > rest') || note.querySelector(':scope > chord')) return;
@@ -115,7 +171,11 @@ function preprocessScoreXml(xmlText, { showSolfege = true, overrideNotes = null 
             let targetMidi = null;
             if (isTieStop && prevTiedMidi !== null) {
               targetMidi = prevTiedMidi;
-            } else if (overrideCursor < overrideNotes.length) {
+            } else if (mHarmony && mCursor < mHarmony.length) {
+              targetMidi = mHarmony[mCursor].midi;
+              mCursor += 1;
+              prevTiedMidi = targetMidi;
+            } else if (!harmonyBySourceMeasure.size && overrideCursor < overrideNotes.length) {
               targetMidi = overrideNotes[overrideCursor].midi;
               overrideCursor += 1;
               prevTiedMidi = targetMidi;
@@ -158,10 +218,17 @@ function preprocessScoreXml(xmlText, { showSolfege = true, overrideNotes = null 
 
           const solEl = doc.createElementNS(ns, 'lyric');
           solEl.setAttribute('number', '1');
+          const sylEl = doc.createElementNS(ns, 'syllabic');
+          sylEl.textContent = 'single';
+          solEl.appendChild(sylEl);
           const txtEl = doc.createElementNS(ns, 'text');
           txtEl.textContent = solName;
           solEl.appendChild(txtEl);
-          note.appendChild(solEl);
+          if (existingLyrics.length > 0) {
+            note.insertBefore(solEl, existingLyrics[0]);
+          } else {
+            note.appendChild(solEl);
+          }
         });
       });
     });
@@ -327,7 +394,8 @@ export class ScoreView {
     spotlightPartIdx = -1,
     showSolfege = true,
     overrideNotes = null,
-    overrideKey = 'melody'
+    overrideKey = 'melody',
+    scoreMeasures = null
   ) {
     if (!this.containerEl || !xmlText) return;
     this.showSolfege = Boolean(showSolfege);
@@ -357,6 +425,7 @@ export class ScoreView {
         showSolfege,
         overrideNotes,
         overrideKey,
+        scoreMeasures,
       ];
       return;
     }
@@ -403,6 +472,7 @@ export class ScoreView {
         const cleanedXml = preprocessScoreXml(xmlText, {
           showSolfege: this.showSolfege,
           overrideNotes,
+          scoreMeasures,
         });
         await this.osmd.load(cleanedXml);
       }

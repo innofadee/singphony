@@ -4,11 +4,12 @@ const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11];
 
 function activeChordAtBeat(measure, beat) {
   if (!measure) return null;
-  const list = Array.isArray(measure.chords) && measure.chords.length > 0
-    ? measure.chords
-    : measure.chord
-    ? [measure.chord]
-    : [];
+  const list =
+    Array.isArray(measure.chords) && measure.chords.length > 0
+      ? measure.chords
+      : measure.chord
+      ? [measure.chord]
+      : [];
   if (list.length === 0) return null;
 
   const relBeat = beat - measure.startBeat;
@@ -31,7 +32,7 @@ function getChordPcs(chord) {
 }
 
 function diatonicHarmony(midi, rootPc, direction) {
-  const step = direction === 'high' ? 2 : -2; // diatonic 3rd above/below
+  const step = direction === 'high' ? 2 : -2;
   const scalePcs = MAJOR_SCALE.map((iv) => (rootPc + iv) % 12);
   const pc = ((midi % 12) + 12) % 12;
   let bestIdx = 0;
@@ -54,96 +55,123 @@ function diatonicHarmony(midi, rootPc, direction) {
   return cand;
 }
 
-function pickHarmonyPitch(melMidi, chordPcs, rootPc, direction, prevMidi, style = 'classic') {
+function buildCandidates(melMidi, chordPcs, rootPc, direction, isModern) {
   const isLow = direction === 'low';
-  const isModern = style === 'modern';
   const minRange = isLow ? 53 : 60; // F3..D5 for low, C4..A5 for high
   const maxRange = isLow ? 74 : 81;
   const scaleSet = new Set(MAJOR_SCALE.map((iv) => (rootPc + iv) % 12));
   const chordSet = new Set(chordPcs);
-  const pedalPcs = new Set([rootPc, (rootPc + 7) % 12]);
 
-  const candidates = [];
+  const cands = [];
   if (chordPcs.length > 0) {
     const lo = isLow ? melMidi - (isModern ? 12 : 9) : melMidi + 2;
     const hi = isLow ? melMidi - 2 : melMidi + (isModern ? 12 : 9);
     for (let m = lo; m <= hi; m += 1) {
       const pc = ((m % 12) + 12) % 12;
       if (chordSet.has(pc)) {
-        candidates.push({ midi: m, isChordTone: true, pc });
+        cands.push({ midi: m, isChordTone: true, pc });
       } else if (isModern && scaleSet.has(pc)) {
-        // Allow diatonic color tones (add9 / sus4 / maj7) in modern worship style
-        candidates.push({ midi: m, isChordTone: false, pc });
+        cands.push({ midi: m, isChordTone: false, pc });
       }
     }
   }
 
-  if (candidates.length === 0) {
+  if (cands.length === 0) {
     let fallback = diatonicHarmony(melMidi, rootPc, direction);
     while (fallback < minRange && fallback + 12 < melMidi) fallback += 12;
     while (fallback > maxRange && fallback - 12 > melMidi) fallback -= 12;
-    return fallback;
+    cands.push({
+      midi: fallback,
+      isChordTone: chordSet.has(((fallback % 12) + 12) % 12),
+      pc: ((fallback % 12) + 12) % 12,
+    });
+  }
+  return cands;
+}
+
+function nodeScore(cand, melMidi, rootPc, direction, isModern, isPhraseEnd) {
+  const isLow = direction === 'low';
+  const minRange = isLow ? 53 : 60;
+  const maxRange = isLow ? 74 : 81;
+  const dist = Math.abs(melMidi - cand.midi);
+  const pedalPcs = new Set([rootPc, (rootPc + 7) % 12]);
+  let score = 0;
+
+  if (isModern) {
+    score += cand.isChordTone ? 3.5 : 1.0;
+    if (dist === 5 || dist === 7) score += 8.5;
+    else if (dist === 8 || dist === 9) score += 8.0;
+    else if (dist === 3 || dist === 4) score += 7.0;
+    else if (dist === 10 || dist === 11) score += 4.5;
+    else if (dist === 12) score += 3.0;
+    else if (dist === 2) score += 2.0;
+    else if (dist === 6) score -= 5.0;
+    else score -= 7.0;
+    if (!isLow && pedalPcs.has(cand.pc)) score += 3.2;
+  } else {
+    if (dist === 3 || dist === 4) score += 10.0;
+    else if (dist === 8 || dist === 9) score += 7.5;
+    else if (dist === 5 || dist === 7) score += 4.5;
+    else if (dist === 6) score -= 4.0;
+    else score -= 6.0;
   }
 
-  let bestMidi = candidates[0].midi;
-  let bestScore = -Infinity;
-  candidates.forEach(({ midi: cand, isChordTone, pc }) => {
-    const dist = Math.abs(melMidi - cand);
-    let score = 0;
+  // Phrase-end cadence stability: resolve cleanly on chord tones (avoid lingering on tensions)
+  if (isPhraseEnd) {
+    if (cand.isChordTone) score += 5.5;
+    else score -= 6.0;
+    if (dist === 3 || dist === 4 || dist === 8 || dist === 9 || dist === 12) score += 2.0;
+  }
 
-    if (isModern) {
-      // Contemporary worship / gospel: open intervals (4th/5th/6th), tasteful color tones, pedal holds
-      score += isChordTone ? 3.5 : 1.0;
-      if (dist === 5 || dist === 7) score += 8.5; // open 4th / 5th
-      else if (dist === 8 || dist === 9) score += 8.0; // warm 6th
-      else if (dist === 3 || dist === 4) score += 7.0; // 3rd still welcome
-      else if (dist === 10 || dist === 11) score += 4.5; // 7th / bright tension
-      else if (dist === 12) score += 3.0; // octave open
-      else if (dist === 2) score += 2.0; // gentle add9 / sus2 rub
-      else if (dist === 6) score -= 5; // avoid harsh tritone
-      else score -= 7;
+  if (cand.midi < minRange) score -= (minRange - cand.midi) * 1.6;
+  if (cand.midi > maxRange) score -= (cand.midi - maxRange) * 1.6;
+  return score;
+}
 
-      // Favor tonic/dominant pedal tone in high harmony line for soaring worship feel
-      if (!isLow && pedalPcs.has(pc)) score += 3.2;
-    } else {
-      // Classic hymn / choir: warm close 3rds and 6ths, chord tones only
-      if (dist === 3 || dist === 4) score += 10;
-      else if (dist === 8 || dist === 9) score += 7.5;
-      else if (dist === 5 || dist === 7) score += 4.5;
-      else if (dist === 6) score -= 4;
-      else score -= 6;
-    }
+function transitionScore(prevCand, curCand, prevMel, curMel, rootPc, isModern) {
+  let score = 0;
+  const hMove = curCand.midi - prevCand.midi;
+  const mMove = curMel - prevMel;
+  const leap = Math.abs(hMove);
 
-    // Gentle range preference
-    if (cand < minRange) score -= (minRange - cand) * 1.6;
-    if (cand > maxRange) score -= (cand - maxRange) * 1.6;
+  // Smooth voice-leading
+  if (isModern) {
+    if (leap === 0) score += 4.8; // pedal / oblique sustain
+    else if (leap <= 2) score += 2.6;
+    else if (leap <= 4) score += 1.0;
+    else score -= (leap - 4) * 0.9;
+  } else {
+    if (leap === 0) score += 2.4;
+    else if (leap <= 2) score += 3.0;
+    else if (leap <= 4) score += 1.2;
+    else score -= (leap - 4) * 1.2;
+  }
 
-    // Smooth voice-leading relative to previous harmony note
-    if (prevMidi !== null) {
-      const leap = Math.abs(cand - prevMidi);
-      if (isModern) {
-        if (leap === 0) score += 4.8; // strong preference for oblique / pedal sustain
-        else if (leap <= 2) score += 2.4;
-        else if (leap <= 4) score += 1.0;
-        else score -= (leap - 4) * 0.7;
-      } else {
-        if (leap === 0) score += 2.2;
-        else if (leap <= 2) score += 2.6;
-        else if (leap <= 4) score += 1.2;
-        else score -= (leap - 4) * 0.9;
-      }
-    }
+  // Anti-parallel 5ths & octaves (classic counterpoint hygiene)
+  const prevIv = Math.abs(prevMel - prevCand.midi) % 12;
+  const curIv = Math.abs(curMel - curCand.midi) % 12;
+  if (hMove !== 0 && mMove !== 0 && Math.sign(hMove) === Math.sign(mMove)) {
+    if (prevIv === 7 && curIv === 7) score -= isModern ? 4.5 : 8.0; // parallel 5th
+    if (prevIv === 0 && curIv === 0) score -= 9.0; // parallel octave
+  }
 
-    if (score > bestScore) {
-      bestScore = score;
-      bestMidi = cand;
-    }
-  });
-  return bestMidi;
+  // Mild bonus for contrary or oblique motion (more independent vocal line)
+  if (mMove !== 0 && hMove !== 0 && Math.sign(hMove) !== Math.sign(mMove)) {
+    score += 1.4;
+  }
+
+  // Tendency-tone resolution bonus (ti -> do, fa -> mi)
+  const prevDeg = ((prevCand.pc - rootPc) % 12 + 12) % 12;
+  const curDeg = ((curCand.pc - rootPc) % 12 + 12) % 12;
+  if (prevDeg === 11 && curDeg === 0 && hMove === 1) score += 2.8; // leading tone up to tonic
+  if (prevDeg === 5 && curDeg === 4 && hMove === -1) score += 2.2; // 4th down to 3rd
+
+  return score;
 }
 
 /**
- * Generate a musical vocal harmony line for a single-voice score.
+ * Generate a musical vocal harmony line using global Viterbi / DP optimization
+ * with anti-parallel-5th/8ve hygiene, tendency-tone resolution, and phrase-end stability.
  * @param {object} score Parsed Singphony score
  * @param {'off'|'low'|'high'} direction Harmony direction relative to melody
  * @param {'classic'|'modern'} style Voicing style ('classic' hymn or 'modern' worship)
@@ -154,23 +182,106 @@ export function generateHarmonyNotes(score, direction = 'low', style = 'classic'
   if (direction !== 'low' && direction !== 'high') return [];
 
   const melPart = score.parts[0];
+  const notes = melPart.notes || [];
+  if (notes.length === 0) return [];
   const measures = score.measures || [];
-  let prevMidi = null;
-  const out = [];
+  const isModern = style === 'modern';
 
-  for (let i = 0; i < melPart.notes.length; i += 1) {
-    const n = melPart.notes[i];
+  // Split into phrases separated by rests >= 0.5 beats or end of score
+  const phraseStarts = new Set([0]);
+  const phraseEnds = new Set([notes.length - 1]);
+  for (let i = 0; i < notes.length - 1; i += 1) {
+    const gap = notes[i + 1].startBeat - (notes[i].startBeat + notes[i].durationBeats);
+    if (gap >= 0.45) {
+      phraseEnds.add(i);
+      phraseStarts.add(i + 1);
+    }
+  }
+
+  // Build candidate lists per note
+  const ctxList = notes.map((n, i) => {
     const m = measures[n.measureIndex] || null;
     const rootPc = keyFifthsToRootPc(m?.keyFifths ?? score.keyFifths ?? 0);
     const chord = activeChordAtBeat(m, n.startBeat);
     const chordPcs = getChordPcs(chord);
-    const midi = pickHarmonyPitch(n.midi, chordPcs, rootPc, direction, prevMidi, style);
-    prevMidi = midi;
-    out.push({
-      ...n,
-      midi,
-      velocity: Math.min(1, (n.velocity || 0.85) * 0.92),
-    });
+    const isPhraseEnd = phraseEnds.has(i) || n.durationBeats >= 2.0;
+    return {
+      melMidi: n.midi,
+      rootPc,
+      isPhraseEnd,
+      cands: buildCandidates(n.midi, chordPcs, rootPc, direction, isModern),
+    };
+  });
+
+  // Run Viterbi DP independently per phrase
+  const chosenMidis = new Array(notes.length);
+  let start = 0;
+  while (start < notes.length) {
+    let end = start;
+    while (end < notes.length - 1 && !phraseEnds.has(end)) end += 1;
+
+    const dp = [];
+    const back = [];
+    for (let i = start; i <= end; i += 1) {
+      const ctx = ctxList[i];
+      const nC = ctx.cands.length;
+      const curDp = new Array(nC).fill(-Infinity);
+      const curBack = new Array(nC).fill(-1);
+
+      for (let c = 0; c < nC; c += 1) {
+        const emit = nodeScore(
+          ctx.cands[c],
+          ctx.melMidi,
+          ctx.rootPc,
+          direction,
+          isModern,
+          ctx.isPhraseEnd
+        );
+        if (i === start) {
+          curDp[c] = emit;
+        } else {
+          const prevCtx = ctxList[i - 1];
+          const prevDp = dp[dp.length - 1];
+          for (let p = 0; p < prevCtx.cands.length; p += 1) {
+            const total =
+              prevDp[p] +
+              transitionScore(
+                prevCtx.cands[p],
+                ctx.cands[c],
+                prevCtx.melMidi,
+                ctx.melMidi,
+                ctx.rootPc,
+                isModern
+              ) +
+              emit;
+            if (total > curDp[c]) {
+              curDp[c] = total;
+              curBack[c] = p;
+            }
+          }
+        }
+      }
+      dp.push(curDp);
+      back.push(curBack);
+    }
+
+    // Backtrack optimal path for this phrase
+    const lastDp = dp[dp.length - 1];
+    let bestC = 0;
+    for (let c = 1; c < lastDp.length; c += 1) {
+      if (lastDp[c] > lastDp[bestC]) bestC = c;
+    }
+    for (let k = dp.length - 1; k >= 0; k -= 1) {
+      chosenMidis[start + k] = ctxList[start + k].cands[bestC].midi;
+      bestC = back[k][bestC];
+    }
+
+    start = end + 1;
   }
-  return out;
+
+  return notes.map((n, i) => ({
+    ...n,
+    midi: chosenMidis[i],
+    velocity: Math.min(1, (n.velocity || 0.85) * 0.92),
+  }));
 }

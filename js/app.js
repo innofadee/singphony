@@ -1,7 +1,7 @@
-import { AudioEngine } from './audio-engine.js?v=63';
+import { AudioEngine } from './audio-engine.js?v=65';
 import { inferChordsForScore, keyFifthsToRootPc, pcToName } from './chord-engine.js?v=45';
 import { parseMusicXML } from './musicxml-parser.js?v=45';
-import { ScoreView } from './score-view.js?v=63';
+import { ScoreView } from './score-view.js?v=68';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const SOLFEGE_MOVABLE = ['Do', 'Di', 'Re', 'Me', 'Mi', 'Fa', 'Fi', 'Sol', 'Le', 'La', 'Te', 'Ti'];
@@ -1735,7 +1735,7 @@ class SingphonyApp {
     this.el.harmonyHighBtn?.setAttribute('aria-pressed', String(hOn));
 
     if (this.el.harmonyStyleBtn) {
-      this.el.harmonyStyleBtn.classList.toggle('hidden', !anyOn);
+      this.el.harmonyStyleBtn.classList.remove('hidden');
       this.el.harmonyStyleBtn.classList.toggle('is-modern', curStyle === 'modern');
       this.el.harmonyStyleBtn.textContent = curStyle === 'modern' ? '現代' : '經典';
     }
@@ -1764,17 +1764,19 @@ class SingphonyApp {
     }
 
     if (this.el.harmonyFocusGroup) {
-      this.el.harmonyFocusGroup.classList.toggle('hidden', !anyOn);
+      this.el.harmonyFocusGroup.classList.remove('hidden');
     }
     this.el.harmonyFocusAllBtn?.classList.toggle('active', curFocus === 'all');
     this.el.harmonyFocusMelBtn?.classList.toggle('active', curFocus === 'melody');
     if (this.el.harmonyFocusLowBtn) {
-      this.el.harmonyFocusLowBtn.classList.toggle('hidden', !lOn);
+      this.el.harmonyFocusLowBtn.classList.remove('hidden');
       this.el.harmonyFocusLowBtn.classList.toggle('active', curFocus === 'low');
+      this.el.harmonyFocusLowBtn.disabled = !lOn;
     }
     if (this.el.harmonyFocusHighBtn) {
-      this.el.harmonyFocusHighBtn.classList.toggle('hidden', !hOn);
+      this.el.harmonyFocusHighBtn.classList.remove('hidden');
       this.el.harmonyFocusHighBtn.classList.toggle('active', curFocus === 'high');
+      this.el.harmonyFocusHighBtn.disabled = !hOn;
     }
 
     if (this.score) {
@@ -1807,7 +1809,8 @@ class SingphonyApp {
       this.getSpotlightPartIndex(),
       this.showScoreSolfege,
       overrideNotes,
-      overrideKey
+      overrideKey,
+      this.score.measures
     );
   }
 

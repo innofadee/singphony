@@ -31,7 +31,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg?v=45" />
   <link rel="apple-touch-icon" href="./icons/icon.svg?v=45" />
-  <link rel="stylesheet" href="./styles.css?v=63" />
+  <link rel="stylesheet" href="./styles.css?v=68" />
 </head>
 <body>
   <!-- Branded Launch Splash (2.5s intro with basic info & Psalm 95:1 RCUV) -->
@@ -39,7 +39,7 @@
     <div class="launch-splash-inner">
       <img class="launch-splash-icon" src="./icons/icon.svg?v=45" alt="Singphony" width="92" height="92" />
       <div class="launch-splash-name">SINGPHONY</div>
-      <div class="launch-splash-sub">分部練唱・和弦伴奏・A-B 循環 · v2.0.0</div>
+      <div class="launch-splash-sub">分部練唱・和弦伴奏・A-B 循環 · v2.1.0</div>
       <blockquote class="launch-splash-verse">
         <p>來啊，我們要向耶和華歌唱，向拯救我們的磐石歡呼！</p>
         <footer>—— 詩篇 95:1（和修本）</footer>
@@ -53,7 +53,7 @@
     <header class="topbar">
       <div id="brandSecretTrigger" class="brand">
         <img class="brand-icon" src="./icons/icon.svg?v=45" alt="" width="24" height="24" />
-        <span class="brand-title">SINGPHONY <span class="badge">v2.0.0</span></span>
+        <span class="brand-title">SINGPHONY <span class="badge">v2.1.0</span></span>
         <button id="secretStatusPill" class="secret-status-pill hidden" type="button" title="點擊開啟歌單">🔓 隱藏</button>
       </div>
       <span id="scoreSubtitle" class="score-subtitle">Singphony 練唱播放器</span>
@@ -76,20 +76,6 @@
             <span id="guideChord">—</span>
           </span>
           <span id="guideCountIn" class="pill countin-pill hidden">預備 1</span>
-          <div class="harmony-inline-wrap">
-            <button id="harmonyDrawerBtn" class="score-solfege-btn harmony-drawer-trigger hidden" type="button" title="展開/收合自動和音" aria-expanded="false">和音 ▸</button>
-            <div id="harmonyBar" class="harmony-hdrawer hidden" aria-label="單聲部自動和音練唱">
-              <button id="harmonyLowBtn" class="harmony-btn" type="button" aria-pressed="false">低</button>
-              <button id="harmonyHighBtn" class="harmony-btn" type="button" aria-pressed="false">高</button>
-              <button id="harmonyStyleBtn" class="harmony-btn harmony-style-btn hidden" type="button" title="切換和音風格（經典／現代）">經典</button>
-              <div id="harmonyFocusGroup" class="harmony-focus-group hidden" role="group" aria-label="學習目標聲部">
-                <button id="harmonyFocusAllBtn" class="harmony-btn harmony-focus-btn active" type="button" title="合聲">合</button>
-                <button id="harmonyFocusMelBtn" class="harmony-btn harmony-focus-btn" type="button" title="主旋律">主</button>
-                <button id="harmonyFocusLowBtn" class="harmony-btn harmony-focus-btn hidden" type="button" title="低音譜">低譜</button>
-                <button id="harmonyFocusHighBtn" class="harmony-btn harmony-focus-btn hidden" type="button" title="高音譜">高譜</button>
-              </div>
-            </div>
-          </div>
         </div>
         <div class="score-right">
           <div id="beatDots" class="beat-dots" aria-label="節拍指示"></div>
@@ -106,11 +92,24 @@
           <button id="viewModeGridBtn" class="view-mode-btn active" type="button" role="tab" aria-selected="true">網格</button>
           <button id="viewModeScoreBtn" class="view-mode-btn" type="button" role="tab" aria-selected="false">五線譜</button>
           <button id="scoreSolfegeBtn" class="score-solfege-btn active" type="button" title="顯示/隱藏唱名" aria-pressed="true">唱名</button>
+          <button id="harmonyDrawerBtn" class="score-solfege-btn harmony-drawer-trigger hidden" type="button" title="展開/收合自動和音" aria-expanded="false">和音 ▸</button>
         </div>
         <div id="scoreZoomBar" class="score-zoom-bar hidden" aria-label="五線譜縮放">
           <button id="scoreZoomOutBtn" class="score-zoom-btn" type="button" title="縮小五線譜" aria-label="縮小五線譜">−</button>
           <span id="scoreZoomLabel" class="score-zoom-label">65%</span>
           <button id="scoreZoomInBtn" class="score-zoom-btn" type="button" title="放大五線譜" aria-label="放大五線譜">＋</button>
+        </div>
+      </div>
+
+      <div id="harmonyBar" class="harmony-hdrawer hidden" aria-label="單聲部自動和音練唱">
+        <button id="harmonyLowBtn" class="harmony-btn" type="button" aria-pressed="false">低</button>
+        <button id="harmonyHighBtn" class="harmony-btn" type="button" aria-pressed="false">高</button>
+        <button id="harmonyStyleBtn" class="harmony-btn harmony-style-btn" type="button" title="切換和音風格（經典／現代）">經典</button>
+        <div id="harmonyFocusGroup" class="harmony-focus-group" role="group" aria-label="學習目標聲部">
+          <button id="harmonyFocusAllBtn" class="harmony-btn harmony-focus-btn active" type="button" title="合聲">合</button>
+          <button id="harmonyFocusMelBtn" class="harmony-btn harmony-focus-btn" type="button" title="主旋律">主</button>
+          <button id="harmonyFocusLowBtn" class="harmony-btn harmony-focus-btn" type="button" title="低音譜" disabled>低譜</button>
+          <button id="harmonyFocusHighBtn" class="harmony-btn harmony-focus-btn" type="button" title="高音譜" disabled>高譜</button>
         </div>
       </div>
 
@@ -320,7 +319,7 @@
     </details>
 
     <footer class="footer">
-      Singphony v2.0.0 · by innofadee
+      Singphony v2.1.0 · by innofadee
     </footer>
   </div>
 
@@ -377,6 +376,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=63"></script>
+  <script type="module" src="./js/app.js?v=68"></script>
 </body>
 </html>
