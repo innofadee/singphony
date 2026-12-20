@@ -31,7 +31,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg?v=45" />
   <link rel="apple-touch-icon" href="./icons/icon.svg?v=45" />
-  <link rel="stylesheet" href="./styles.css?v=45" />
+  <link rel="stylesheet" href="./styles.css?v=51" />
 </head>
 <body>
   <!-- Branded Launch Splash (2.5s intro with basic info & Psalm 95:1 RCUV) -->
@@ -87,8 +87,37 @@
         </div>
       </div>
 
+      <div class="view-mode-row">
+        <div class="view-mode-bar" role="tablist" aria-label="檢視模式">
+          <button id="viewModeGridBtn" class="view-mode-btn active" type="button" role="tab" aria-selected="true">
+            🎛 網格
+          </button>
+          <button id="viewModeScoreBtn" class="view-mode-btn" type="button" role="tab" aria-selected="false">
+            🎼 五線譜
+          </button>
+        </div>
+        <div id="scoreZoomBar" class="score-zoom-bar hidden" aria-label="五線譜縮放">
+          <button id="scoreSolfegeBtn" class="score-solfege-btn active" type="button" title="顯示/隱藏唱名" aria-pressed="true">唱名</button>
+          <button id="scoreZoomOutBtn" class="score-zoom-btn" type="button" title="縮小五線譜" aria-label="縮小五線譜">−</button>
+          <span id="scoreZoomLabel" class="score-zoom-label">100%</span>
+          <button id="scoreZoomInBtn" class="score-zoom-btn" type="button" title="放大五線譜" aria-label="放大五線譜">＋</button>
+        </div>
+      </div>
+
       <div id="karaokeWrap" class="karaoke-wrap">
         <div id="singingGrid" class="singing-grid" aria-label="4 列 16 步唱名與歌詞網格"></div>
+      </div>
+
+      <div id="scoreViewWrap" class="score-view-wrap hidden" aria-label="五線譜檢視">
+        <div id="scoreViewStatus" class="score-view-status hidden"></div>
+        <div id="osmdViewport" class="osmd-viewport">
+          <div class="osmd-stage">
+            <div id="osmdContainer" class="osmd-container"></div>
+            <div id="scoreMeasureHighlight" class="score-measure-highlight hidden" aria-hidden="true"></div>
+            <div id="scorePlayhead" class="score-playhead hidden" aria-hidden="true"></div>
+          </div>
+        </div>
+        <div class="score-view-hint">點擊五線譜任一小節即可跳轉播放</div>
       </div>
 
       <!-- Transport Controls -->
@@ -338,6 +367,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=45"></script>
+  <script type="module" src="./js/app.js?v=51"></script>
 </body>
 </html>

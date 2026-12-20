@@ -1,0 +1,479 @@
+const OSMD_CDN_URL =
+  'https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.9.0/build/opensheetmusicdisplay.min.js';
+
+let osmdLoadPromise = null;
+
+function loadOSMD() {
+  if (window.opensheetmusicdisplay && window.opensheetmusicdisplay.OpenSheetMusicDisplay) {
+    return Promise.resolve(window.opensheetmusicdisplay);
+  }
+  if (osmdLoadPromise) return osmdLoadPromise;
+
+  osmdLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = OSMD_CDN_URL;
+    script.async = true;
+    script.onload = () => {
+      if (window.opensheetmusicdisplay?.OpenSheetMusicDisplay) {
+        resolve(window.opensheetmusicdisplay);
+      } else {
+        reject(new Error('五線譜元件載入異常'));
+      }
+    };
+    script.onerror = () => {
+      osmdLoadPromise = null;
+      reject(new Error('無法連線載入五線譜元件（OSMD），請確認網路連線'));
+    };
+    document.head.appendChild(script);
+  });
+  return osmdLoadPromise;
+}
+
+const STEP_TO_SEMITONE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const SOLFEGE_MOVABLE = ['Do', 'Di', 'Re', 'Me', 'Mi', 'Fa', 'Fi', 'Sol', 'Le', 'La', 'Te', 'Ti'];
+
+function fifthsToRootPc(fifths) {
+  return ((fifths * 7) % 12 + 12) % 12;
+}
+
+function preprocessScoreXml(xmlText, { showSolfege = true } = {}) {
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(xmlText, 'application/xml');
+    if (doc.querySelector('parsererror')) return xmlText;
+
+    doc.querySelectorAll('part').forEach((part) => {
+      let curKey = null;
+      let curTime = null;
+      let curClef = null;
+      let curStaves = null;
+      let curSymbol = null;
+      let curFifths = 0;
+
+      part.querySelectorAll(':scope > measure').forEach((measure, mIdx) => {
+        const attrs = measure.querySelector(':scope > attributes');
+        if (attrs) {
+          const fifthsText = attrs.querySelector(':scope > key > fifths')?.textContent;
+          if (fifthsText !== undefined && fifthsText !== null && fifthsText.trim() !== '') {
+            const f = Number(fifthsText);
+            if (Number.isFinite(f)) curFifths = f;
+          }
+
+          const checkTag = (tag, curVal) => {
+            const els = Array.from(attrs.querySelectorAll(`:scope > ${tag}`));
+            if (els.length === 0) return curVal;
+            const sig = els.map((e) => e.outerHTML).join('|');
+            if (mIdx > 0 && curVal !== null && sig === curVal) {
+              els.forEach((e) => e.remove());
+              return curVal;
+            }
+            return sig;
+          };
+
+          curKey = checkTag('key', curKey);
+          curTime = checkTag('time', curTime);
+          curClef = checkTag('clef', curClef);
+          curStaves = checkTag('staves', curStaves);
+          curSymbol = checkTag('part-symbol', curSymbol);
+
+          if (mIdx > 0 && attrs.children.length === 0) {
+            attrs.remove();
+          }
+        }
+
+        if (!showSolfege) return;
+        const rootPc = fifthsToRootPc(curFifths);
+        // Add movable-Do solfège as lyric #1 (ABOVE the actual lyric, shifted to #2)
+        measure.querySelectorAll(':scope > note').forEach((note) => {
+          if (note.querySelector(':scope > rest') || note.querySelector(':scope > chord')) return;
+          // Skip tie-stop continuations
+          const tieEls = Array.from(note.querySelectorAll(':scope > tie, :scope > notations > tied'));
+          if (tieEls.some((t) => t.getAttribute('type') === 'stop')) return;
+
+          const pitch = note.querySelector(':scope > pitch');
+          if (!pitch) return;
+          const step = pitch.querySelector(':scope > step')?.textContent?.trim();
+          const basePc = STEP_TO_SEMITONE[step];
+          if (basePc === undefined) return;
+          const alter = Number(pitch.querySelector(':scope > alter')?.textContent || '0') || 0;
+          const notePc = ((basePc + alter) % 12 + 12) % 12;
+          const deg = ((notePc - rootPc) % 12 + 12) % 12;
+          const solName = SOLFEGE_MOVABLE[deg];
+
+          const existingLyrics = Array.from(note.querySelectorAll(':scope > lyric'));
+          // Only attach solfège on staves that carry lyrics or single-staff vocal parts
+          existingLyrics.forEach((lyr) => {
+            const num = Number(lyr.getAttribute('number') || '1');
+            lyr.setAttribute('number', String(num + 1));
+          });
+
+          const solEl = doc.createElementNS(doc.documentElement.namespaceURI, 'lyric');
+          solEl.setAttribute('number', '1');
+          const txtEl = doc.createElementNS(doc.documentElement.namespaceURI, 'text');
+          txtEl.textContent = solName;
+          solEl.appendChild(txtEl);
+          note.appendChild(solEl);
+        });
+      });
+    });
+
+    return new XMLSerializer().serializeToString(doc);
+  } catch {
+    return xmlText;
+  }
+}
+
+export class ScoreView {
+  constructor({
+    wrapEl,
+    statusEl,
+    viewportEl,
+    containerEl,
+    highlightEl,
+    playheadEl,
+    zoomLabelEl,
+    onMeasureClick,
+  }) {
+    this.wrapEl = wrapEl;
+    this.statusEl = statusEl;
+    this.viewportEl = viewportEl;
+    this.containerEl = containerEl;
+    this.highlightEl = highlightEl;
+    this.playheadEl = playheadEl;
+    this.zoomLabelEl = zoomLabelEl;
+    this.onMeasureClick = typeof onMeasureClick === 'function' ? onMeasureClick : null;
+
+    this.osmdLib = null;
+    this.osmd = null;
+    this.renderedKey = '';
+    this.renderedTranspose = 0;
+    this.renderedSpotlightIdx = -1;
+    this.renderedZoom = 1.0;
+    this.zoom = 1.0;
+    this.showSolfege = true;
+    this.renderedSolfege = true;
+    this.measureRects = [];
+    this.activeSourceIdx = -1;
+    this.activeProgress = 0;
+    this.isPlaying = false;
+    this.isRendering = false;
+    this.lastScrollCenterY = -1;
+    this.resizeObserver = null;
+    this.resizeTimer = null;
+
+    try {
+      const savedZoom = Number(localStorage.getItem('singphony_score_zoom'));
+      if (Number.isFinite(savedZoom) && savedZoom >= 0.5 && savedZoom <= 1.8) {
+        this.zoom = savedZoom;
+      }
+    } catch {
+      this.zoom = 1.0;
+    }
+    this.updateZoomLabel();
+    this.bindInteractions();
+  }
+
+  bindInteractions() {
+    if (this.containerEl && this.onMeasureClick) {
+      this.containerEl.addEventListener('click', (ev) => {
+        if (!this.measureRects.length) return;
+        const hostBox = this.containerEl.getBoundingClientRect();
+        const x = ev.clientX - hostBox.left;
+        const y = ev.clientY - hostBox.top;
+        for (let i = 0; i < this.measureRects.length; i += 1) {
+          const r = this.measureRects[i];
+          if (!r) continue;
+          if (x >= r.left - 4 && x <= r.left + r.width + 4 && y >= r.top - 6 && y <= r.top + r.height + 6) {
+            this.onMeasureClick(i);
+            return;
+          }
+        }
+      });
+    }
+
+    if (typeof ResizeObserver !== 'undefined' && this.viewportEl) {
+      this.resizeObserver = new ResizeObserver(() => {
+        clearTimeout(this.resizeTimer);
+        this.resizeTimer = setTimeout(() => this.refreshLayout(), 120);
+      });
+      this.resizeObserver.observe(this.viewportEl);
+    }
+  }
+
+  updateZoomLabel() {
+    if (this.zoomLabelEl) {
+      this.zoomLabelEl.textContent = `${Math.round(this.zoom * 100)}%`;
+    }
+  }
+
+  setZoom(nextZoom) {
+    const clamped = Math.max(0.55, Math.min(1.6, Math.round(nextZoom * 20) / 20));
+    this.zoom = clamped;
+    try {
+      localStorage.setItem('singphony_score_zoom', String(clamped));
+    } catch {}
+    this.updateZoomLabel();
+    if (this.osmd && this.renderedKey) {
+      this.osmd.zoom = this.zoom;
+      if (this.osmd.EngravingRules) {
+        this.applyComfortableSpacing();
+      }
+      this.osmd.render();
+      this.renderedZoom = this.zoom;
+      this.measureRects = this.computeMeasureRects();
+      this.highlightMeasure(this.activeSourceIdx, this.activeProgress, this.isPlaying, false);
+    }
+  }
+
+  applyComfortableSpacing() {
+    const r = this.osmd?.EngravingRules;
+    if (!r) return;
+    // Prevent Chinese lyrics, beams, and systems from crowding/overlapping
+    r.MinimumDistanceBetweenSystems = Math.max(r.MinimumDistanceBetweenSystems || 0, 8);
+    r.MinSkyBottomDistBetweenSystems = Math.max(r.MinSkyBottomDistBetweenSystems || 0, 3.2);
+    r.MinSkyBottomDistBetweenStaves = Math.max(r.MinSkyBottomDistBetweenStaves || 0, 2.2);
+    r.BetweenStaffDistance = Math.max(r.BetweenStaffDistance || 0, 6.5);
+    r.LyricsYOffsetToStaffHeight = Math.max(r.LyricsYOffsetToStaffHeight || 0, 1.4);
+    r.LyricsYMarginToBottomLine = Math.max(r.LyricsYMarginToBottomLine || 0, 1.2);
+    r.PageTopMargin = 2.0;
+    r.PageBottomMargin = 2.5;
+    r.PageLeftMargin = 2.0;
+    r.PageRightMargin = 2.0;
+    r.MeasureNumberLabelOffset = 2.0;
+    r.FixedMeasureWidth = false;
+  }
+
+  setStatus(text, isError = false) {
+    if (!this.statusEl) return;
+    if (!text) {
+      this.statusEl.classList.add('hidden');
+      this.statusEl.textContent = '';
+      this.statusEl.classList.remove('is-error');
+      return;
+    }
+    this.statusEl.classList.remove('hidden');
+    this.statusEl.classList.toggle('is-error', isError);
+    this.statusEl.textContent = text;
+  }
+
+  applyInstrumentVisibility(spotlightPartIdx) {
+    const instruments = this.osmd?.Sheet?.Instruments;
+    if (!Array.isArray(instruments) || instruments.length < 2) return;
+    instruments.forEach((inst, idx) => {
+      inst.Visible = spotlightPartIdx < 0 || idx === spotlightPartIdx;
+    });
+  }
+
+  async ensureRendered(
+    xmlText,
+    renderKey,
+    showPartNames = false,
+    transpose = 0,
+    spotlightPartIdx = -1,
+    showSolfege = true
+  ) {
+    if (!this.containerEl || !xmlText) return;
+    this.showSolfege = Boolean(showSolfege);
+    const needLoad =
+      this.renderedKey !== renderKey ||
+      this.renderedSolfege !== this.showSolfege ||
+      !this.osmd;
+    const needUpdate =
+      needLoad ||
+      this.renderedTranspose !== transpose ||
+      this.renderedSpotlightIdx !== spotlightPartIdx ||
+      this.renderedZoom !== this.zoom;
+
+    if (!needUpdate) {
+      this.measureRects = this.computeMeasureRects();
+      this.highlightMeasure(this.activeSourceIdx, this.activeProgress, this.isPlaying, false);
+      return;
+    }
+    if (this.isRendering) return;
+    this.isRendering = true;
+    if (needLoad) {
+      this.clearHighlight();
+      this.setStatus('正在載入五線譜檢視…');
+    }
+
+    try {
+      if (!this.osmdLib) {
+        this.osmdLib = await loadOSMD();
+      }
+      const OSMD = this.osmdLib.OpenSheetMusicDisplay;
+      if (!this.osmd) {
+        this.osmd = new OSMD(this.containerEl, {
+          autoResize: false,
+          backend: 'svg',
+          drawingParameters: 'default',
+          drawTitle: false,
+          drawSubtitle: false,
+          drawComposer: false,
+          drawLyricist: false,
+          drawCredits: false,
+          drawPartNames: showPartNames,
+          drawPartAbbreviations: showPartNames,
+          drawMeasureNumbers: true,
+          measureNumberInterval: 2,
+          followCursor: false,
+          autoGenerateMultipleRestMeasuresFromRestMeasures: false,
+        });
+        this.applyComfortableSpacing();
+        if (this.osmdLib.TransposeCalculator) {
+          this.osmd.TransposeCalculator = new this.osmdLib.TransposeCalculator();
+        }
+      } else {
+        this.osmd.setOptions({
+          drawPartNames: showPartNames,
+          drawPartAbbreviations: showPartNames,
+        });
+      }
+
+      if (needLoad) {
+        const cleanedXml = preprocessScoreXml(xmlText, { showSolfege: this.showSolfege });
+        await this.osmd.load(cleanedXml);
+      }
+      this.applyComfortableSpacing();
+      this.osmd.zoom = this.zoom;
+      if (this.osmd.Sheet) {
+        this.osmd.Sheet.Transpose = transpose;
+        this.applyInstrumentVisibility(spotlightPartIdx);
+        if (!needLoad && typeof this.osmd.updateGraphic === 'function') {
+          this.osmd.updateGraphic();
+        }
+      }
+      this.osmd.render();
+      this.renderedKey = renderKey;
+      this.renderedSolfege = this.showSolfege;
+      this.renderedTranspose = transpose;
+      this.renderedSpotlightIdx = spotlightPartIdx;
+      this.renderedZoom = this.zoom;
+      this.lastScrollCenterY = -1;
+      this.measureRects = this.computeMeasureRects();
+      this.setStatus('');
+      this.highlightMeasure(this.activeSourceIdx, this.activeProgress, this.isPlaying, false);
+    } catch (err) {
+      this.setStatus(err?.message || '五線譜渲染失敗', true);
+    } finally {
+      this.isRendering = false;
+    }
+  }
+
+  computeMeasureRects() {
+    const rects = [];
+    const ml = this.osmd?.graphic?.measureList;
+    if (!Array.isArray(ml) || !this.containerEl) return rects;
+
+    const svgEl = this.containerEl.querySelector('svg');
+    if (!svgEl) return rects;
+    const svgBox = svgEl.getBoundingClientRect();
+    const hostBox = this.containerEl.getBoundingClientRect();
+    const unitPx = 10 * (this.osmd.zoom || 1);
+    const offsetX = svgBox.left - hostBox.left;
+    const offsetY = svgBox.top - hostBox.top;
+
+    for (let i = 0; i < ml.length; i += 1) {
+      const staves = ml[i];
+      if (!Array.isArray(staves) || staves.length === 0) {
+        rects.push(null);
+        continue;
+      }
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      staves.forEach((gm) => {
+        if (!gm) return;
+        const inst = gm.ParentStaff?.ParentInstrument ?? gm.parentSourceMeasure?.ParentStaff?.ParentInstrument;
+        if (inst && inst.Visible === false) return;
+        const bb = gm.PositionAndShape;
+        const abs = bb?.AbsolutePosition;
+        const size = bb?.Size;
+        if (!abs || !size) return;
+        const bLeft = bb.BorderLeft ?? 0;
+        const bTop = bb.BorderTop ?? 0;
+        const bRight = bb.BorderRight ?? size.width;
+        const bBottom = bb.BorderBottom ?? size.height;
+        const x1 = abs.x + bLeft;
+        const y1 = abs.y + bTop;
+        const x2 = abs.x + bRight;
+        const y2 = abs.y + bBottom;
+        if (x1 < minX) minX = x1;
+        if (y1 < minY) minY = y1;
+        if (x2 > maxX) maxX = x2;
+        if (y2 > maxY) maxY = y2;
+      });
+      if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) {
+        rects.push(null);
+        continue;
+      }
+      rects.push({
+        left: offsetX + minX * unitPx,
+        top: offsetY + minY * unitPx,
+        width: (maxX - minX) * unitPx,
+        height: (maxY - minY) * unitPx,
+      });
+    }
+    return rects;
+  }
+
+  refreshLayout() {
+    if (!this.osmd || !this.renderedKey) return;
+    this.measureRects = this.computeMeasureRects();
+    this.highlightMeasure(this.activeSourceIdx, this.activeProgress, this.isPlaying, false);
+  }
+
+  clearHighlight() {
+    if (this.highlightEl) this.highlightEl.classList.add('hidden');
+    if (this.playheadEl) this.playheadEl.classList.add('hidden');
+  }
+
+  highlightMeasure(sourceIndex, progress = 0, isPlaying = false, shouldScroll = true) {
+    this.activeSourceIdx = typeof sourceIndex === 'number' ? sourceIndex : -1;
+    this.activeProgress = Math.max(0, Math.min(1, Number(progress) || 0));
+    this.isPlaying = Boolean(isPlaying);
+
+    if (!this.highlightEl || this.activeSourceIdx < 0) {
+      this.clearHighlight();
+      return;
+    }
+    if (this.measureRects.length === 0 && this.osmd) {
+      this.measureRects = this.computeMeasureRects();
+    }
+    const r = this.measureRects[this.activeSourceIdx];
+    if (!r) {
+      this.clearHighlight();
+      return;
+    }
+    this.highlightEl.style.left = `${Math.max(0, r.left - 2)}px`;
+    this.highlightEl.style.top = `${Math.max(0, r.top - 4)}px`;
+    this.highlightEl.style.width = `${r.width + 4}px`;
+    this.highlightEl.style.height = `${r.height + 8}px`;
+    this.highlightEl.classList.remove('hidden');
+
+    if (this.playheadEl) {
+      if (this.isPlaying) {
+        const px = r.left + r.width * this.activeProgress;
+        this.playheadEl.style.left = `${Math.max(0, px - 2)}px`;
+        this.playheadEl.style.top = `${Math.max(0, r.top - 8)}px`;
+        this.playheadEl.style.height = `${r.height + 16}px`;
+        this.playheadEl.classList.remove('hidden');
+      } else {
+        this.playheadEl.classList.add('hidden');
+      }
+    }
+
+    if (shouldScroll && this.viewportEl) {
+      const vpHeight = this.viewportEl.clientHeight;
+      const targetCenter = r.top + r.height / 2;
+      // Always keep the active row vertically centered in the middle of the score viewport
+      if (Math.abs(targetCenter - this.lastScrollCenterY) > Math.max(20, r.height * 0.25)) {
+        this.lastScrollCenterY = targetCenter;
+        this.viewportEl.scrollTo({
+          top: Math.max(0, targetCenter - vpHeight * 0.5),
+          behavior: 'smooth',
+        });
+      }
+    }
+  }
+}

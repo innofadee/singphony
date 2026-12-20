@@ -1,6 +1,7 @@
 import { AudioEngine } from './audio-engine.js?v=45';
 import { inferChordsForScore, keyFifthsToRootPc, pcToName } from './chord-engine.js?v=45';
 import { parseMusicXML } from './musicxml-parser.js?v=45';
+import { ScoreView } from './score-view.js?v=51';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const SOLFEGE_MOVABLE = ['Do', 'Di', 'Re', 'Me', 'Mi', 'Fa', 'Fi', 'Sol', 'Le', 'La', 'Te', 'Ti'];
@@ -37,6 +38,15 @@ class SingphonyApp {
     this.suppressNextCellClick = false;
     this.activeSongId = null;
     this.spotlightPartId = null;
+    this.activeXmlText = '';
+    this.viewMode = 'grid';
+    this.showScoreSolfege = true;
+    try {
+      const savedView = localStorage.getItem('singphony_view_mode');
+      if (savedView === 'score' || savedView === 'grid') {
+        this.viewMode = savedView;
+      }
+    } catch {}
     this.publicSongs = [];
     this.largeTextMode = false;
     this.showHiddenSongs = false;
@@ -91,7 +101,21 @@ class SingphonyApp {
       guideChord: document.getElementById('guideChord'),
       guideKey: document.getElementById('guideKey'),
       guideCountIn: document.getElementById('guideCountIn'),
+      karaokeWrap: document.getElementById('karaokeWrap'),
       singingGrid: document.getElementById('singingGrid'),
+      viewModeGridBtn: document.getElementById('viewModeGridBtn'),
+      viewModeScoreBtn: document.getElementById('viewModeScoreBtn'),
+      scoreZoomBar: document.getElementById('scoreZoomBar'),
+      scoreSolfegeBtn: document.getElementById('scoreSolfegeBtn'),
+      scoreZoomOutBtn: document.getElementById('scoreZoomOutBtn'),
+      scoreZoomInBtn: document.getElementById('scoreZoomInBtn'),
+      scoreZoomLabel: document.getElementById('scoreZoomLabel'),
+      scoreViewWrap: document.getElementById('scoreViewWrap'),
+      scoreViewStatus: document.getElementById('scoreViewStatus'),
+      osmdViewport: document.getElementById('osmdViewport'),
+      osmdContainer: document.getElementById('osmdContainer'),
+      scoreMeasureHighlight: document.getElementById('scoreMeasureHighlight'),
+      scorePlayhead: document.getElementById('scorePlayhead'),
       beatDots: document.getElementById('beatDots'),
       bpmInlineVal: document.getElementById('bpmInlineVal'),
       timeSigBadge: document.getElementById('timeSigBadge'),
@@ -194,6 +218,32 @@ class SingphonyApp {
 
     this.el.playBtn.addEventListener('click', () => this.engine.play());
     this.el.stopBtn.addEventListener('click', () => this.engine.stop());
+    this.scoreView = new ScoreView({
+      wrapEl: this.el.scoreViewWrap,
+      statusEl: this.el.scoreViewStatus,
+      viewportEl: this.el.osmdViewport,
+      containerEl: this.el.osmdContainer,
+      highlightEl: this.el.scoreMeasureHighlight,
+      playheadEl: this.el.scorePlayhead,
+      zoomLabelEl: this.el.scoreZoomLabel,
+      onMeasureClick: (srcIdx) => this.seekToSourceMeasure(srcIdx),
+    });
+    this.el.viewModeGridBtn?.addEventListener('click', () => this.setViewMode('grid'));
+    this.el.viewModeScoreBtn?.addEventListener('click', () => this.setViewMode('score'));
+    this.el.scoreSolfegeBtn?.addEventListener('click', () => {
+      this.showScoreSolfege = !this.showScoreSolfege;
+      this.el.scoreSolfegeBtn.classList.toggle('active', this.showScoreSolfege);
+      this.el.scoreSolfegeBtn.setAttribute('aria-pressed', String(this.showScoreSolfege));
+      if (this.viewMode === 'score') this.renderActiveScoreView();
+    });
+    this.el.scoreZoomOutBtn?.addEventListener('click', () => this.scoreView?.setZoom(this.scoreView.zoom - 0.1));
+    this.el.scoreZoomInBtn?.addEventListener('click', () => this.scoreView?.setZoom(this.scoreView.zoom + 0.1));
+    if (this.viewMode === 'score') {
+      this.setViewMode('score', false);
+    }
+    window.addEventListener('resize', () => {
+      if (this.viewMode === 'score') this.scoreView?.refreshLayout();
+    });
     this.el.rewindBtn.addEventListener('click', () => {
       const target = this.engine.loopEnabled ? this.engine.loopStartMeasure : 0;
       this.engine.seekToMeasure(target);
@@ -723,9 +773,13 @@ class SingphonyApp {
       if (!res.ok) throw new Error(`讀取歌曲失敗（HTTP ${res.status}）`);
       const xmlText = await res.text();
       this.activeSongId = song.id;
+      this.activeXmlText = xmlText;
       const parsed = parseMusicXML(xmlText, song.title);
       if (song.defaultBpm) parsed.defaultBpm = song.defaultBpm;
       this.loadScore(parsed);
+      if (this.viewMode === 'score' && this.scoreView) {
+        this.renderActiveScoreView();
+      }
       this.renderPublicLibrary();
       if (closeAfter) {
         this.openSongModal(false);
@@ -795,6 +849,7 @@ class SingphonyApp {
       this.renderKaraokeStrip();
       this.renderMeasureGrid();
       this.engine.emitProgress(this.engine.getCurrentBeat());
+      if (this.viewMode === 'score') this.renderActiveScoreView();
     }
   }
 
@@ -921,6 +976,7 @@ class SingphonyApp {
   applySpotlight(partId) {
     if (!this.score) return;
     this.spotlightPartId = partId;
+    if (this.viewMode === 'score') this.renderActiveScoreView();
     if (partId === null) {
       this.score.parts.forEach((p) => {
         p.volume = 1.0;
@@ -1558,7 +1614,94 @@ class SingphonyApp {
     return cellEntries;
   }
 
+  getSpotlightPartIndex() {
+    if (!this.score || !this.spotlightPartId) return -1;
+    return this.score.parts.findIndex((p) => p.id === this.spotlightPartId);
+  }
+
+  renderActiveScoreView() {
+    if (!this.scoreView || !this.activeXmlText || !this.score) return;
+    const renderKey = `${this.activeSongId || 'local'}:${this.activeXmlText.length}`;
+    this.scoreView.ensureRendered(
+      this.activeXmlText,
+      renderKey,
+      (this.score.parts?.length || 1) > 1,
+      this.engine.transpose || 0,
+      this.getSpotlightPartIndex(),
+      this.showScoreSolfege
+    );
+  }
+
+  seekToSourceMeasure(srcIdx) {
+    if (!this.score?.measures?.length) return;
+    // Prefer the next matching expanded occurrence from current position (supports 1/2/3 endings & repeats)
+    const curIdx = Math.max(0, this.lastActiveMeasureIdx);
+    let target = this.score.measures.find(
+      (m) => m.index >= curIdx && (m.sourceIndex ?? m.index) === srcIdx
+    );
+    if (!target) {
+      target = this.score.measures.find((m) => (m.sourceIndex ?? m.index) === srcIdx);
+    }
+    if (!target) return;
+    if (
+      this.engine.loopEnabled &&
+      (target.index < this.engine.loopStartMeasure || target.index > this.engine.loopEndMeasure)
+    ) {
+      this.setLoopEnabled(false);
+      this.showStatus(`已跳至 B${target.number}（超出原本 A-B 範圍，已關閉循環）`);
+    }
+    this.engine.seekToBeat(target.startBeat);
+  }
+
+  setViewMode(mode, persist = true) {
+    const next = mode === 'score' ? 'score' : 'grid';
+    this.viewMode = next;
+    if (persist) {
+      try {
+        localStorage.setItem('singphony_view_mode', next);
+      } catch {}
+    }
+    const isScore = next === 'score';
+    this.el.viewModeGridBtn?.classList.toggle('active', !isScore);
+    this.el.viewModeGridBtn?.setAttribute('aria-selected', String(!isScore));
+    this.el.viewModeScoreBtn?.classList.toggle('active', isScore);
+    this.el.viewModeScoreBtn?.setAttribute('aria-selected', String(isScore));
+    this.el.scoreZoomBar?.classList.toggle('hidden', !isScore);
+    this.el.karaokeWrap?.classList.toggle('hidden', isScore);
+    this.el.scoreViewWrap?.classList.toggle('hidden', !isScore);
+
+    if (isScore && this.scoreView && this.activeXmlText) {
+      this.renderActiveScoreView();
+      const curM = this.score?.measures?.[Math.max(0, this.lastActiveMeasureIdx)];
+      if (curM) {
+        const prog =
+          curM.durationBeats > 0
+            ? Math.max(0, Math.min(1, (this.engine.getCurrentBeat() - curM.startBeat) / curM.durationBeats))
+            : 0;
+        this.scoreView.highlightMeasure(
+          curM.sourceIndex ?? curM.index,
+          prog,
+          this.engine.isPlaying,
+          true
+        );
+      }
+    }
+  }
+
   syncKaraokeHighlight({ isCountIn, beat, measure, guideIndex, upcomingGuideIndex }) {
+    if (this.viewMode === 'score' && this.scoreView && measure) {
+      const prog =
+        !isCountIn && measure.durationBeats > 0
+          ? Math.max(0, Math.min(1, (beat - measure.startBeat) / measure.durationBeats))
+          : 0;
+      this.scoreView.highlightMeasure(
+        measure.sourceIndex ?? measure.index,
+        prog,
+        this.engine.isPlaying && !isCountIn,
+        true
+      );
+      return;
+    }
     const container = this.el.singingGrid;
     if (!this.score || !measure || !container) return;
     const timeline = this.engine.getGuideTimeline();
