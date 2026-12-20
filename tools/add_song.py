@@ -30,6 +30,7 @@ from musicxml_utils import (  # noqa: E402
     parse_chord_match,
     remember_ocr_decisions,
     save_library_songs,
+    split_chord_input,
 )
 from omr_to_musicxml import run_omr_pipeline  # noqa: E402
 from visual_confirm import run_visual_confirmation  # noqa: E402
@@ -118,44 +119,73 @@ def apply_chord_decisions(
         return xml_text, 0
     measures = part.findall('measure')
     div_by_measure: list[int] = []
+    beats_by_measure: list[int] = []
     cur_div = 4
+    cur_beats = 4
     for m_el in measures:
         div_el = m_el.find('attributes/divisions')
         if div_el is not None and div_el.text:
             cur_div = max(1, int(float(div_el.text)))
+        b_el = m_el.find('attributes/time/beats')
+        if b_el is not None and b_el.text:
+            cur_beats = max(1, int(float(b_el.text)))
         div_by_measure.append(cur_div)
+        beats_by_measure.append(cur_beats)
 
     applied = 0
     for item in clarifications:
         raw_chord = decisions.get(item['id'])
         if not raw_chord:
             continue
+        tokens = split_chord_input(raw_chord)
+        matches = [parse_chord_match(tok) for tok in tokens]
+        valid_matches = [m for m in matches if m is not None]
+        if not valid_matches:
+            continue
         m_idx = item['measureIndex']
         if not (0 <= m_idx < len(measures)):
             continue
         m_el = measures[m_idx]
         divisions = div_by_measure[m_idx]
+        beats = beats_by_measure[m_idx]
+        start_beat = float(item.get('beatOffset') or 0)
+        rem_beats = max(0.5, float(beats) - start_beat)
+        n_ch = len(valid_matches)
+        if n_ch == 1:
+            beat_positions = [start_beat]
+        else:
+            step = rem_beats / n_ch
+            beat_positions = []
+            prev_b = -1.0
+            for k in range(n_ch):
+                bp = start_beat + k * step
+                # Snap to half-beat grid while keeping strictly monotonic
+                bp = round(bp * 2.0) / 2.0
+                if bp <= prev_b:
+                    bp = prev_b + 0.5
+                bp = min(max(0.0, float(beats) - 0.5), bp)
+                prev_b = bp
+                beat_positions.append(bp)
 
-        match = parse_chord_match(raw_chord)
-        if not match:
-            continue
-        offset_divs = int(round((item.get('beatOffset') or 0) * divisions))
-        # Replace any stale/low-confidence harmony near this beat offset instead of colliding
+        # Replace any stale/low-confidence harmony near each target beat offset instead of colliding
         tol = max(1, divisions // 4)
+        offset_list = [int(round(bp * divisions)) for bp in beat_positions]
         for old_h in list(m_el.findall('harmony')):
             old_off = int(round(float(old_h.findtext('offset') or '0')))
-            if abs(old_off - offset_divs) <= tol:
+            if any(abs(old_off - off_d) <= tol for off_d in offset_list):
                 m_el.remove(old_h)
 
-        harm_el = build_harmony_element(match, offset_divs)
         insert_pos = 0
         for child in m_el:
             if child.tag in ('print', 'attributes', 'sound'):
                 insert_pos += 1
             else:
                 break
-        m_el.insert(insert_pos, harm_el)
-        applied += 1
+        for match, offset_divs in zip(valid_matches, offset_list):
+            harm_el = build_harmony_element(match, offset_divs)
+            m_el.insert(insert_pos, harm_el)
+            insert_pos += 1
+            applied += 1
 
     return ET.tostring(root, encoding='unicode', xml_declaration=True), applied
 
@@ -165,7 +195,7 @@ def apply_terminal_clarifications(xml_text: str, clarifications: list[dict]) -> 
         return xml_text
     decisions: dict[str, str] = {}
     session_rules: dict[str, str] = {}
-    print(f'\n發現 {len(clarifications)} 處低信心和弦位置（可直接輸入和弦如 Bb、或按 Enter 略過）：')
+    print(f'\n發現 {len(clarifications)} 處低信心和弦位置（可輸入單一或多個和弦如 Bb Eb、或按 Enter 略過）：')
     for item in clarifications:
         sim_key = item.get('similarityKey') or ocr_similarity_key(item.get('ocrText', ''))
         if sim_key and sim_key in session_rules:
@@ -177,13 +207,16 @@ def apply_terminal_clarifications(xml_text: str, clarifications: list[dict]) -> 
         ans = input(f"  第 {item['measureNumber']} 小節 (OCR={item.get('ocrText')!r}, {hint}) -> ").strip()
         if not ans:
             continue
-        normalized = normalize_chord_text(ans)
-        if not CHORD_RE.match(normalized):
-            print(f'    跳過：無法識別和弦格式 {ans!r}')
+        tokens = split_chord_input(ans)
+        norm_tokens = [normalize_chord_text(t) for t in tokens]
+        bad = [raw_t for raw_t, nt in zip(tokens, norm_tokens) if not CHORD_RE.match(nt)]
+        if not norm_tokens or bad:
+            print(f'    跳過：無法識別和弦格式 {bad or ans!r}')
             continue
+        normalized = ' '.join(norm_tokens)
         decisions[item['id']] = normalized
         print(f'    已套用 {normalized}')
-        if sim_key:
+        if sim_key and len(norm_tokens) == 1:
             same_count = sum(
                 1 for x in clarifications
                 if x['id'] != item['id']

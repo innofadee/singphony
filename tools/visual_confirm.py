@@ -19,7 +19,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
-from musicxml_utils import ocr_similarity_key, remember_ocr_decisions
+from musicxml_utils import ocr_similarity_key, remember_ocr_decisions, split_chord_input
 
 HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="zh-Hant">
@@ -149,7 +149,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       gap: 8px;
     }
     .input-row input[type="text"] {
-      width: 140px;
+      width: 220px;
     }
     .btn {
       border: 1px solid var(--border);
@@ -391,12 +391,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         inputRow.className = 'input-row';
         const input = document.createElement('input');
         input.type = 'text';
-        input.placeholder = '例如 Bb、G/D、Dsus4';
+        input.placeholder = '例如 Bb，或多個如 Bb Eb';
         input.value = decisions[item.id] || '';
         input.addEventListener('input', () => {
           decisions[item.id] = input.value.trim();
           syncButtons();
         });
+
+        const multiHint = document.createElement('span');
+        multiHint.className = 'ocr-pill';
+        multiHint.textContent = '支援多和弦（空格分隔，Shift+點選附加）';
 
         const clearBtn = document.createElement('button');
         clearBtn.type = 'button';
@@ -416,9 +420,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           b.type = 'button';
           b.className = 'cand-btn';
           b.textContent = cand;
-          b.addEventListener('click', () => {
-            decisions[item.id] = cand;
-            input.value = cand;
+          b.addEventListener('click', (ev) => {
+            const curToks = (decisions[item.id] || '').trim().split(/[\\s,;|]+/).filter(Boolean);
+            if (ev.shiftKey && curToks.length > 0) {
+              const nextVal = curToks.concat([cand]).join(' ');
+              decisions[item.id] = nextVal;
+              input.value = nextVal;
+            } else {
+              decisions[item.id] = cand;
+              input.value = cand;
+            }
             syncButtons();
           });
           btns.push(b);
@@ -426,8 +437,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         });
 
         function syncButtons() {
-          const cur = (decisions[item.id] || '').trim();
-          btns.forEach((b) => b.classList.toggle('active', b.textContent === cur));
+          const curSet = new Set(
+            (decisions[item.id] || '').trim().split(/[\\s,;|]+/).filter(Boolean)
+          );
+          btns.forEach((b) => b.classList.toggle('active', curSet.has(b.textContent)));
         }
 
         if (simKey) {
@@ -456,6 +469,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           inputRow.appendChild(applySimBtn);
         }
         inputRow.appendChild(clearBtn);
+        inputRow.appendChild(multiHint);
         card.appendChild(inputRow);
         app.appendChild(card);
       });
@@ -671,13 +685,14 @@ def run_visual_confirmation(
             cleaned: dict[str, str] = {}
             if not data.get('skipped') and data.get('action') != 'cancel':
                 for cid, val in decisions_raw.items():
-                    chord = str(val or '').strip().replace('♭', 'b').replace('♯', '#')
-                    if not chord:
+                    tokens = split_chord_input(str(val or ''))
+                    if not tokens:
                         continue
-                    if not validate_chord(chord):
-                        self._send_json(400, {'error': f'無法識別和弦格式：{chord}'})
-                        return
-                    cleaned[str(cid)] = chord
+                    for tok in tokens:
+                        if not validate_chord(tok):
+                            self._send_json(400, {'error': f'無法識別和弦格式：{tok}'})
+                            return
+                    cleaned[str(cid)] = ' '.join(tokens)
 
             title_val = str(data.get('title') or '').strip()
             result['decisions'] = cleaned

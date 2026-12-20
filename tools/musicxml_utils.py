@@ -121,6 +121,14 @@ def parse_chord_match(raw: str) -> re.Match | None:
     return CHORD_RE.match(norm) if norm else None
 
 
+def split_chord_input(raw: str) -> list[str]:
+    """Split user-entered chord input that may contain 1 or more chords (e.g. 'Bb Eb', 'Bbsus4, Bb')."""
+    txt = (raw or '').strip().replace('♭', 'b').replace('♯', '#')
+    if not txt:
+        return []
+    return [tok for tok in re.split(r'[\s,;|]+', txt) if tok]
+
+
 def clean_song_title_from_filename(raw_title: str) -> str:
     """Strip leading catalog/hymnal codes (e.g. 'B161 保守我心', 'F053 天國在人間') while keeping actual title."""
     txt = (raw_title or '').strip()
@@ -272,10 +280,25 @@ _SUFFIX_FIXES = [
 ]
 
 
+def _is_unsafe_ocr_rule_key(sim_key: str) -> bool:
+    """Reject global OCR rule keys that are themselves valid/bare chord tokens (e.g. 'B', 'AM')."""
+    if not sim_key:
+        return True
+    if len(sim_key) <= 1:
+        return True
+    # Uppercase 'AM' is ambiguous with real 'Am' chord; bare roots/chords should never be globally rewritten
+    if parse_chord_match(sim_key) is not None:
+        return True
+    if re.fullmatch(r'[A-Ga-g][#b]?[Mm]?', sim_key):
+        return True
+    return False
+
+
 def repair_chord_ocr(raw: str) -> list[str]:
     """Return valid canonical chord strings recovered from a garbled OCR token (best first).
 
-    Handles: flat sign read as 6/8/B/h/..., uppercase 'SUS4', 'su54'/'susA', 'addq', slash '1'/'l'/'|',
+    Handles: flat sign read as 6/8/B/h/..., uppercase 'SUS4', 'su54'/'susA', 'addq'/'addg',
+    truncated parenthetical suffixes like 'Ab(sus' / 'D(SuS', slash '1'/'l'/'|',
     fullwidth chars, stray punctuation. Never returns strings that fail CHORD_RE.
     """
     txt = (raw or '').strip()
@@ -283,6 +306,8 @@ def repair_chord_ocr(raw: str) -> list[str]:
         return []
     txt = txt.replace('♭', 'b').replace('♯', '#').replace('／', '/').replace('（', '(').replace('）', ')')
     txt = re.sub(r'[\s_.,;:`\'’]+', '', txt)
+    # Strip balanced or truncated trailing parentheses around chord suffixes: Ab(Sus -> Absus, Db(addg) -> Dbaddg
+    txt = re.sub(r'\(([A-Za-z0-9#b]+)\)?$', r'\1', txt)
     out: list[str] = []
 
     def push(c: str) -> None:
@@ -344,7 +369,11 @@ def load_ocr_rules(rules_path: Path = DEFAULT_OCR_RULES_PATH) -> dict[str, str]:
             return {
                 str(k): str(v)
                 for k, v in data.items()
-                if isinstance(k, str) and k and isinstance(v, str) and v
+                if isinstance(k, str)
+                and k
+                and isinstance(v, str)
+                and v
+                and not _is_unsafe_ocr_rule_key(k)
             }
     except Exception:
         pass
@@ -369,11 +398,15 @@ def remember_ocr_decisions(
     rules = load_ocr_rules(rules_path)
     added = 0
     for item in clarifications:
-        chord = (decisions.get(item.get('id', '')) or '').strip()
-        if not chord or not CHORD_RE.match(normalize_chord_text(chord)):
+        chord_raw = (decisions.get(item.get('id', '')) or '').strip()
+        tokens = split_chord_input(chord_raw)
+        if len(tokens) != 1:
+            continue
+        chord = tokens[0]
+        if not CHORD_RE.match(normalize_chord_text(chord)):
             continue
         sim_key = item.get('similarityKey') or ocr_similarity_key(item.get('ocrText', ''))
-        if not sim_key:
+        if not sim_key or _is_unsafe_ocr_rule_key(sim_key):
             continue
         norm_chord = normalize_chord_text(chord)
         if rules.get(sim_key) != norm_chord:

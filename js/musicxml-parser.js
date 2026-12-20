@@ -264,12 +264,30 @@ function expandRepeatSequence(measureMeta, parts) {
     }
     if (!didGlobalJump && m.isDalSegno && segnoIdx >= 0) {
       didGlobalJump = true;
+      const nextPass =
+        endingNums && endingNums.length > 0 ? Math.max(voltaPass, ...endingNums) + 1 : voltaPass + 1;
       if (endingNums && endingNums.length > 0) {
-        passByRepeatStart.set(repeatStartIdx, Math.max(voltaPass, ...endingNums) + 1);
+        passByRepeatStart.set(repeatStartIdx, nextPass);
       }
-      voltaPass = 1;
+      // If Segno sits inside the current repeat section, advance voltaPass directly so later endings (e.g. 3.) are entered
+      voltaPass = segnoIdx >= repeatStartIdx ? nextPass : 1;
       idx = segnoIdx;
       continue;
+    }
+
+    // Safety fallback: if an ending (e.g. 2.) lacks a detected :|| or D.S. but is immediately followed
+    // by a strictly higher ending (e.g. 3.), loop back to repeatStartIdx so the later ending is not skipped.
+    if (!didGlobalJump && endingNums && endingNums.length > 0 && !m.repeatBackward && !m.isDaCapo && !m.isDalSegno) {
+      const nextEnding = idx + 1 < measureMeta.length ? resolvedEndings[idx + 1] : null;
+      const curMax = Math.max(...endingNums);
+      const nextStartsHigher =
+        nextEnding && nextEnding.length > 0 && Math.min(...nextEnding) > curMax && !nextEnding.includes(voltaPass);
+      if (nextStartsHigher) {
+        voltaPass += 1;
+        passByRepeatStart.set(repeatStartIdx, voltaPass);
+        idx = repeatStartIdx;
+        continue;
+      }
     }
 
     idx += 1;
@@ -715,7 +733,8 @@ export function parseMusicXML(xmlText, fallbackTitle = '未命名樂譜') {
         slurTypes.forEach((ty) => {
           if (ty === 'start') slurDepth += 1;
         });
-        const isMelisma = !lyricText && enteredInSlur;
+        const hasSlurStop = slurTypes.includes('stop');
+        const isMelisma = !lyricText && (enteredInSlur || hasSlurStop);
 
         const tieEls = Array.from(child.querySelectorAll('tie, notations > tied'));
         const hasTieStop = tieEls.some((t) => t.getAttribute('type') === 'stop');
