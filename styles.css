@@ -2258,7 +2258,6 @@ body.large-text-mode .btn-play {
   border: 2.5px solid rgba(37, 99, 235, 0.85);
   border-radius: 6px;
   box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.18);
-  transition: left 0.12s ease, top 0.12s ease, width 0.12s ease, height 0.12s ease;
   z-index: 2;
 }
 

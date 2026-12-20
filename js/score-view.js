@@ -386,6 +386,7 @@ export class ScoreView {
       let minY = Infinity;
       let maxX = -Infinity;
       let maxY = -Infinity;
+      let firstNoteX = Infinity;
       staves.forEach((gm) => {
         if (!gm) return;
         const inst = gm.ParentStaff?.ParentInstrument ?? gm.parentSourceMeasure?.ParentStaff?.ParentInstrument;
@@ -406,13 +407,26 @@ export class ScoreView {
         if (y1 < minY) minY = y1;
         if (x2 > maxX) maxX = x2;
         if (y2 > maxY) maxY = y2;
+        // Track actual first note/rest entry X so the playhead skips leading clef/key/time signatures
+        const entries = gm.staffEntries;
+        if (Array.isArray(entries) && entries.length > 0) {
+          const seAbs = entries[0]?.PositionAndShape?.AbsolutePosition;
+          if (seAbs && Number.isFinite(seAbs.x) && seAbs.x < firstNoteX) {
+            firstNoteX = seAbs.x;
+          }
+        }
       });
       if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) {
         rects.push(null);
         continue;
       }
+      const noteLeftUnits =
+        Number.isFinite(firstNoteX) && firstNoteX >= minX && firstNoteX < maxX
+          ? firstNoteX
+          : minX;
       rects.push({
         left: offsetX + minX * unitPx,
+        noteLeft: offsetX + noteLeftUnits * unitPx,
         top: offsetY + minY * unitPx,
         width: (maxX - minX) * unitPx,
         height: (maxY - minY) * unitPx,
@@ -457,7 +471,9 @@ export class ScoreView {
 
     if (this.playheadEl) {
       if (this.isPlaying) {
-        const px = r.left + r.width * this.activeProgress;
+        const startX = Number.isFinite(r.noteLeft) ? r.noteLeft : r.left;
+        const spanW = Math.max(8, r.left + r.width - startX);
+        const px = startX + spanW * this.activeProgress;
         this.playheadEl.style.left = `${Math.max(0, px - 2)}px`;
         this.playheadEl.style.top = `${Math.max(0, r.top - 8)}px`;
         this.playheadEl.style.height = `${r.height + 16}px`;
@@ -469,14 +485,24 @@ export class ScoreView {
 
     if (shouldScroll && this.viewportEl) {
       const vpHeight = this.viewportEl.clientHeight;
+      const vpWidth = this.viewportEl.clientWidth;
+      const vpLeft = this.viewportEl.scrollLeft;
       const targetCenter = r.top + r.height / 2;
-      // Always keep the active row vertically centered in the middle of the score viewport
+      const scrollOpts = {};
+      let needScroll = false;
+      // Keep the active row vertically centered in the middle of the score viewport
       if (Math.abs(targetCenter - this.lastScrollCenterY) > Math.max(20, r.height * 0.25)) {
         this.lastScrollCenterY = targetCenter;
-        this.viewportEl.scrollTo({
-          top: Math.max(0, targetCenter - vpHeight * 0.5),
-          behavior: 'smooth',
-        });
+        scrollOpts.top = Math.max(0, targetCenter - vpHeight * 0.5);
+        needScroll = true;
+      }
+      // Keep the active measure horizontally visible on narrow mobile viewports
+      if (r.left < vpLeft + 10 || r.left + r.width > vpLeft + vpWidth - 10) {
+        scrollOpts.left = Math.max(0, r.left - 16);
+        needScroll = true;
+      }
+      if (needScroll) {
+        this.viewportEl.scrollTo({ ...scrollOpts, behavior: 'smooth' });
       }
     }
   }
