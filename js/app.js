@@ -1,7 +1,7 @@
-import { AudioEngine } from './audio-engine.js?v=62';
+import { AudioEngine } from './audio-engine.js?v=63';
 import { inferChordsForScore, keyFifthsToRootPc, pcToName } from './chord-engine.js?v=45';
 import { parseMusicXML } from './musicxml-parser.js?v=45';
-import { ScoreView } from './score-view.js?v=62';
+import { ScoreView } from './score-view.js?v=63';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const SOLFEGE_MOVABLE = ['Do', 'Di', 'Re', 'Me', 'Mi', 'Fa', 'Fi', 'Sol', 'Le', 'La', 'Te', 'Ti'];

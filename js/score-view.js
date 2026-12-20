@@ -207,6 +207,7 @@ export class ScoreView {
     this.activeProgress = 0;
     this.isPlaying = false;
     this.isRendering = false;
+    this.pendingRenderArgs = null;
     this.lastScrollCenterY = -1;
     this.resizeObserver = null;
     this.resizeTimer = null;
@@ -346,7 +347,19 @@ export class ScoreView {
       this.highlightMeasure(this.activeSourceIdx, this.activeProgress, this.isPlaying, false);
       return;
     }
-    if (this.isRendering) return;
+    if (this.isRendering) {
+      this.pendingRenderArgs = [
+        xmlText,
+        renderKey,
+        showPartNames,
+        transpose,
+        spotlightPartIdx,
+        showSolfege,
+        overrideNotes,
+        overrideKey,
+      ];
+      return;
+    }
     this.isRendering = true;
     if (needLoad) {
       this.clearHighlight();
@@ -398,7 +411,7 @@ export class ScoreView {
       if (this.osmd.Sheet) {
         this.osmd.Sheet.Transpose = transpose;
         this.applyInstrumentVisibility(spotlightPartIdx);
-        if (!needLoad && typeof this.osmd.updateGraphic === 'function') {
+        if (typeof this.osmd.updateGraphic === 'function') {
           this.osmd.updateGraphic();
         }
       }
@@ -417,6 +430,11 @@ export class ScoreView {
       this.setStatus(err?.message || '五線譜渲染失敗', true);
     } finally {
       this.isRendering = false;
+      if (this.pendingRenderArgs) {
+        const nextArgs = this.pendingRenderArgs;
+        this.pendingRenderArgs = null;
+        this.ensureRendered(...nextArgs);
+      }
     }
   }
 
