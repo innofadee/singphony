@@ -161,13 +161,15 @@ export class ScoreView {
     this.resizeObserver = null;
     this.resizeTimer = null;
 
+    const defaultZoom = window.innerWidth <= 640 ? 0.65 : 0.85;
+    this.zoom = defaultZoom;
     try {
       const savedZoom = Number(localStorage.getItem('singphony_score_zoom'));
-      if (Number.isFinite(savedZoom) && savedZoom >= 0.5 && savedZoom <= 1.8) {
+      if (Number.isFinite(savedZoom) && savedZoom >= 0.4 && savedZoom <= 1.6) {
         this.zoom = savedZoom;
       }
     } catch {
-      this.zoom = 1.0;
+      this.zoom = defaultZoom;
     }
     this.updateZoomLabel();
     this.bindInteractions();
@@ -207,7 +209,7 @@ export class ScoreView {
   }
 
   setZoom(nextZoom) {
-    const clamped = Math.max(0.55, Math.min(1.6, Math.round(nextZoom * 20) / 20));
+    const clamped = Math.max(0.4, Math.min(1.6, Math.round(nextZoom * 20) / 20));
     this.zoom = clamped;
     try {
       localStorage.setItem('singphony_score_zoom', String(clamped));
@@ -228,18 +230,20 @@ export class ScoreView {
   applyComfortableSpacing() {
     const r = this.osmd?.EngravingRules;
     if (!r) return;
-    // Prevent Chinese lyrics, beams, and systems from crowding/overlapping
-    r.MinimumDistanceBetweenSystems = Math.max(r.MinimumDistanceBetweenSystems || 0, 8);
-    r.MinSkyBottomDistBetweenSystems = Math.max(r.MinSkyBottomDistBetweenSystems || 0, 3.2);
-    r.MinSkyBottomDistBetweenStaves = Math.max(r.MinSkyBottomDistBetweenStaves || 0, 2.2);
-    r.BetweenStaffDistance = Math.max(r.BetweenStaffDistance || 0, 6.5);
-    r.LyricsYOffsetToStaffHeight = Math.max(r.LyricsYOffsetToStaffHeight || 0, 1.4);
-    r.LyricsYMarginToBottomLine = Math.max(r.LyricsYMarginToBottomLine || 0, 1.2);
-    r.PageTopMargin = 2.0;
-    r.PageBottomMargin = 2.5;
-    r.PageLeftMargin = 2.0;
-    r.PageRightMargin = 2.0;
-    r.MeasureNumberLabelOffset = 2.0;
+    const isNarrow = window.innerWidth <= 640;
+    // Balanced spacing: compact enough for mobile widths while keeping Chinese lyrics legible
+    r.LyricsHeight = isNarrow ? 1.65 : 1.85;
+    r.MinimumDistanceBetweenSystems = isNarrow ? 6.0 : 7.5;
+    r.MinSkyBottomDistBetweenSystems = isNarrow ? 2.6 : 3.0;
+    r.MinSkyBottomDistBetweenStaves = isNarrow ? 1.8 : 2.1;
+    r.BetweenStaffDistance = isNarrow ? 5.0 : 6.0;
+    r.LyricsYOffsetToStaffHeight = isNarrow ? 1.15 : 1.35;
+    r.LyricsYMarginToBottomLine = isNarrow ? 0.9 : 1.1;
+    r.PageTopMargin = isNarrow ? 1.2 : 1.8;
+    r.PageBottomMargin = isNarrow ? 1.6 : 2.2;
+    r.PageLeftMargin = isNarrow ? 0.8 : 1.6;
+    r.PageRightMargin = isNarrow ? 0.8 : 1.6;
+    r.MeasureNumberLabelOffset = 1.8;
     r.FixedMeasureWidth = false;
   }
 

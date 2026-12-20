@@ -31,7 +31,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg?v=45" />
   <link rel="apple-touch-icon" href="./icons/icon.svg?v=45" />
-  <link rel="stylesheet" href="./styles.css?v=51" />
+  <link rel="stylesheet" href="./styles.css?v=53" />
 </head>
 <body>
   <!-- Branded Launch Splash (2.5s intro with basic info & Psalm 95:1 RCUV) -->
@@ -39,7 +39,7 @@
     <div class="launch-splash-inner">
       <img class="launch-splash-icon" src="./icons/icon.svg?v=45" alt="Singphony" width="92" height="92" />
       <div class="launch-splash-name">SINGPHONY</div>
-      <div class="launch-splash-sub">分部練唱・和弦伴奏・A-B 循環 · v1.0.0</div>
+      <div class="launch-splash-sub">分部練唱・和弦伴奏・A-B 循環 · v2.0.0</div>
       <blockquote class="launch-splash-verse">
         <p>來啊，我們要向耶和華歌唱，向拯救我們的磐石歡呼！</p>
         <footer>—— 詩篇 95:1（和修本）</footer>
@@ -53,7 +53,7 @@
     <header class="topbar">
       <div id="brandSecretTrigger" class="brand">
         <img class="brand-icon" src="./icons/icon.svg?v=45" alt="" width="24" height="24" />
-        <span class="brand-title">SINGPHONY <span class="badge">v1.0.0</span></span>
+        <span class="brand-title">SINGPHONY <span class="badge">v2.0.0</span></span>
         <button id="secretStatusPill" class="secret-status-pill hidden" type="button" title="點擊開啟歌單">🔓 隱藏</button>
       </div>
       <span id="scoreSubtitle" class="score-subtitle">Singphony 練唱播放器</span>
@@ -95,9 +95,9 @@
           <button id="viewModeScoreBtn" class="view-mode-btn" type="button" role="tab" aria-selected="false">
             🎼 五線譜
           </button>
+          <button id="scoreSolfegeBtn" class="score-solfege-btn active" type="button" title="顯示/隱藏唱名" aria-pressed="true">唱名</button>
         </div>
         <div id="scoreZoomBar" class="score-zoom-bar hidden" aria-label="五線譜縮放">
-          <button id="scoreSolfegeBtn" class="score-solfege-btn active" type="button" title="顯示/隱藏唱名" aria-pressed="true">唱名</button>
           <button id="scoreZoomOutBtn" class="score-zoom-btn" type="button" title="縮小五線譜" aria-label="縮小五線譜">−</button>
           <span id="scoreZoomLabel" class="score-zoom-label">100%</span>
           <button id="scoreZoomInBtn" class="score-zoom-btn" type="button" title="放大五線譜" aria-label="放大五線譜">＋</button>
@@ -310,7 +310,7 @@
     </details>
 
     <footer class="footer">
-      Singphony v1.0.0 · by innofadee
+      Singphony v2.0.0 · by innofadee
     </footer>
   </div>
 
@@ -367,6 +367,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=51"></script>
+  <script type="module" src="./js/app.js?v=53"></script>
 </body>
 </html>

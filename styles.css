@@ -2181,6 +2181,10 @@ body.large-text-mode .btn-play {
   color: var(--text);
 }
 
+.karaoke-wrap.hide-solfege .k-sol {
+  display: none;
+}
+
 .score-zoom-label {
   font-size: 0.76rem;
   color: var(--muted);

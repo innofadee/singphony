@@ -1,7 +1,7 @@
 import { AudioEngine } from './audio-engine.js?v=45';
 import { inferChordsForScore, keyFifthsToRootPc, pcToName } from './chord-engine.js?v=45';
 import { parseMusicXML } from './musicxml-parser.js?v=45';
-import { ScoreView } from './score-view.js?v=51';
+import { ScoreView } from './score-view.js?v=53';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const SOLFEGE_MOVABLE = ['Do', 'Di', 'Re', 'Me', 'Mi', 'Fa', 'Fi', 'Sol', 'Le', 'La', 'Te', 'Ti'];
@@ -41,6 +41,10 @@ class SingphonyApp {
     this.activeXmlText = '';
     this.viewMode = 'grid';
     this.showScoreSolfege = true;
+    try {
+      const savedSol = localStorage.getItem('singphony_show_solfege');
+      if (savedSol === '0') this.showScoreSolfege = false;
+    } catch {}
     try {
       const savedView = localStorage.getItem('singphony_view_mode');
       if (savedView === 'score' || savedView === 'grid') {
@@ -230,10 +234,20 @@ class SingphonyApp {
     });
     this.el.viewModeGridBtn?.addEventListener('click', () => this.setViewMode('grid'));
     this.el.viewModeScoreBtn?.addEventListener('click', () => this.setViewMode('score'));
+    const syncSolfegeBtn = () => {
+      if (this.el.scoreSolfegeBtn) {
+        this.el.scoreSolfegeBtn.classList.toggle('active', this.showScoreSolfege);
+        this.el.scoreSolfegeBtn.setAttribute('aria-pressed', String(this.showScoreSolfege));
+      }
+      this.el.karaokeWrap?.classList.toggle('hide-solfege', !this.showScoreSolfege);
+    };
+    syncSolfegeBtn();
     this.el.scoreSolfegeBtn?.addEventListener('click', () => {
       this.showScoreSolfege = !this.showScoreSolfege;
-      this.el.scoreSolfegeBtn.classList.toggle('active', this.showScoreSolfege);
-      this.el.scoreSolfegeBtn.setAttribute('aria-pressed', String(this.showScoreSolfege));
+      try {
+        localStorage.setItem('singphony_show_solfege', this.showScoreSolfege ? '1' : '0');
+      } catch {}
+      syncSolfegeBtn();
       if (this.viewMode === 'score') this.renderActiveScoreView();
     });
     this.el.scoreZoomOutBtn?.addEventListener('click', () => this.scoreView?.setZoom(this.scoreView.zoom - 0.1));
