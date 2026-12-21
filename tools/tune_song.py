@@ -67,7 +67,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       background: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
-      padding: 18px 16px 86px;
+      padding: 0 16px 28px;
     }
     .wrap {
       max-width: 1120px;
@@ -363,43 +363,83 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       background: rgba(251, 191, 36, 0.08);
     }
     .tie-tag { font-size: 0.65rem; color: var(--amber); opacity: 0.85; }
-    .sticky-bar {
-      position: fixed;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      background: rgba(13, 15, 23, 0.94);
-      backdrop-filter: blur(8px);
-      border-top: 1px solid var(--border);
+    .top-sticky-bar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(13, 15, 23, 0.96);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
       padding: 10px 16px;
+      margin: 0 -16px 6px;
       display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      align-items: center;
-      gap: 10px;
-      z-index: 20;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .top-sticky-inner {
+      max-width: 1120px;
+      width: 100%;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
     .status { font-size: 0.86rem; font-weight: 700; color: var(--green); }
     .status.err { color: var(--red); }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="row" style="justify-content: space-between;">
-      <div>
-        <h1>Singphony 樂譜微調與填詞工具</h1>
-        <div class="sub">點擊音高可即時試聽・每小節可播伴奏核對・按 ⇤ / ⇥ 一鍵推拉整段歌詞</div>
-      </div>
-      <div class="row">
-        <select id="songSelect"></select>
-        <div class="seg-group" role="group" aria-label="曲庫公開或隱藏狀態" title="切換此曲在公開曲庫或隱藏曲庫（可跨曲目暫存，按下方儲存一次套用）">
-          <button id="visPublicBtn" class="seg-btn active" type="button">🌐 公開</button>
-          <button id="visHiddenBtn" class="seg-btn is-hidden-opt" type="button">🔒 隱藏</button>
+  <div class="top-sticky-bar">
+    <div class="top-sticky-inner">
+      <div class="row" style="justify-content: space-between;">
+        <div class="row">
+          <select id="songSelect"></select>
+          <div class="seg-group" role="group" aria-label="曲庫公開或隱藏狀態" title="切換此曲在公開曲庫或隱藏曲庫（可跨曲目暫存，按右側儲存一次套用）">
+            <button id="visPublicBtn" class="seg-btn active" type="button">🌐 公開</button>
+            <button id="visHiddenBtn" class="seg-btn is-hidden-opt" type="button">🔒 隱藏</button>
+          </div>
+          <button id="moveUpBtn" class="btn btn-sm" type="button" title="上移排序">↑</button>
+          <button id="moveDownBtn" class="btn btn-sm" type="button" title="下移排序">↓</button>
+          <button id="deleteSongBtn" class="btn btn-ghost btn-sm" type="button" style="color:#f87171;">🗑 刪除此曲</button>
         </div>
-        <button id="moveUpBtn" class="btn" type="button" title="上移排序">↑</button>
-        <button id="moveDownBtn" class="btn" type="button" title="下移排序">↓</button>
-        <button id="deleteSongBtn" class="btn btn-ghost" type="button" style="color:#f87171;">🗑 刪除此曲</button>
+        <div class="row">
+          <span id="statusMsg" class="status"></span>
+          <button id="saveLocalBtn" class="btn btn-primary btn-sm" type="button">💾 儲存至本機</button>
+          <button id="savePushBtn" class="btn btn-green btn-sm" type="button">🚀 儲存並推上 GitHub</button>
+          <button id="closeBtn" class="btn btn-ghost btn-sm" type="button">完成並關閉</button>
+        </div>
       </div>
+      <div class="row" style="justify-content: space-between;">
+        <div class="row">
+          <div id="partTabs" class="part-tabs"></div>
+          <button id="continuousPlayBtn" class="btn btn-sm btn-primary btn-toggle" type="button" title="從目前位置或上次暫停處連續播放（空白鍵可隨時開始/暫停）">▶ 連續試聽</button>
+          <button id="stopAudioBtn" class="btn btn-sm btn-ghost" type="button">⏹ 停止</button>
+          <input id="jumpMeasureInput" type="number" min="1" placeholder="跳至小節" style="width: 96px;" />
+          <button id="jumpMeasureBtn" class="btn btn-sm" type="button">跳轉</button>
+        </div>
+        <div class="row">
+          <button id="lyricModeBtn" class="btn btn-sm btn-toggle active" type="button" aria-pressed="true">📝 歌詞編輯：開</button>
+          <label class="row" style="font-size: 0.82rem; color: var(--muted); cursor: pointer;">
+            <input id="auditionChordsCheck" type="checkbox" checked />
+            🎹 試聽含和弦
+          </label>
+          <label class="row" style="font-size: 0.82rem; color: var(--muted); cursor: pointer;">
+            <input id="auditionAllPartsCheck" type="checkbox" checked />
+            合奏全部聲部
+          </label>
+          <label class="row" style="font-size: 0.82rem; color: var(--muted); cursor: pointer;">
+            <input id="onlyActiveCheck" type="checkbox" checked />
+            僅顯示有音符小節
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div>
+      <h1>Singphony 樂譜微調與填詞工具</h1>
+      <div class="sub">點擊音高可即時試聽・每小節可播伴奏核對・按 ⇤ / ⇥ 一鍵推拉整段歌詞</div>
     </div>
 
     <div class="card">
@@ -450,45 +490,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
 
     <div id="measuresCard" class="card">
-      <div class="row" style="justify-content: space-between;">
-        <div id="partTabs" class="part-tabs"></div>
-        <div class="row">
-          <button id="lyricModeBtn" class="btn btn-sm btn-toggle active" type="button" aria-pressed="true">📝 歌詞編輯：開</button>
-          <label class="row" style="font-size: 0.82rem; color: var(--muted); cursor: pointer;">
-            <input id="onlyActiveCheck" type="checkbox" checked />
-            僅顯示有音符小節
-          </label>
-          <label class="row" style="font-size: 0.82rem; color: var(--muted); cursor: pointer;">
-            <input id="auditionAllPartsCheck" type="checkbox" checked />
-            試聽小節時合奏全部聲部
-          </label>
-        </div>
-      </div>
-
-      <div class="row" style="justify-content: space-between;">
-        <div class="row">
-          <button id="prevPageBtn" class="btn btn-sm" type="button">◀ 上一頁</button>
-          <select id="pageSelect"></select>
-          <button id="nextPageBtn" class="btn btn-sm" type="button">下一頁 ▶</button>
-        </div>
-        <div class="row">
-          <input id="jumpMeasureInput" type="number" min="1" placeholder="跳至小節" style="width: 105px;" />
-          <button id="jumpMeasureBtn" class="btn btn-sm" type="button">跳轉</button>
-          <button id="continuousPlayBtn" class="btn btn-sm btn-primary btn-toggle" type="button" title="從目前位置或上次暫停處連續播放（空白鍵可隨時開始/暫停）">▶ 連續試聽</button>
-          <button id="stopAudioBtn" class="btn btn-sm btn-ghost" type="button">⏹ 停止</button>
-        </div>
-      </div>
-
       <div id="measuresList" class="measures-list"></div>
     </div>
-  </div>
-
-  <div class="sticky-bar">
-    <span id="statusMsg" class="status"></span>
-    <button id="stickyPlayBtn" class="btn btn-toggle" type="button" title="連續播放 / 暫停檢查歌詞（空白鍵快捷）">▶ 連續試聽</button>
-    <button id="saveLocalBtn" class="btn btn-primary" type="button">💾 儲存至本機</button>
-    <button id="savePushBtn" class="btn btn-green" type="button">🚀 儲存並推上 GitHub</button>
-    <button id="closeBtn" class="btn btn-ghost" type="button">完成並關閉</button>
   </div>
 
   <script>
@@ -500,8 +503,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
     let currentSong = null;
     let activePartId = null;
-    let pageIdx = 0;
-    const PAGE_SIZE = 12;
     let pasteAnchor = { measureIdx: 0, noteIdx: -1 }; // noteIdx -1 means first valid note in measureIdx
     let lyricEditEnabled = true;
     let lyricUndoStack = [];
@@ -522,6 +523,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const partsGrid = document.getElementById('partsGrid');
     const partTabs = document.getElementById('partTabs');
     const onlyActiveCheck = document.getElementById('onlyActiveCheck');
+    const auditionChordsCheck = document.getElementById('auditionChordsCheck');
     const auditionAllPartsCheck = document.getElementById('auditionAllPartsCheck');
     const lyricCard = document.getElementById('lyricCard');
     const lyricModeBtn = document.getElementById('lyricModeBtn');
@@ -532,10 +534,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const lyricStats = document.getElementById('lyricStats');
     const undoLyricBtn = document.getElementById('undoLyricBtn');
     const clearTailLyricsCheck = document.getElementById('clearTailLyricsCheck');
-    const pageSelect = document.getElementById('pageSelect');
     const jumpMeasureInput = document.getElementById('jumpMeasureInput');
     const continuousPlayBtn = document.getElementById('continuousPlayBtn');
-    const stickyPlayBtn = document.getElementById('stickyPlayBtn');
     const measuresList = document.getElementById('measuresList');
     const statusMsg = document.getElementById('statusMsg');
 
@@ -567,7 +567,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const curMNum = (playbackState.measureIndex ?? 0) + 1;
       const resMNum = playbackState.resumeMeasureIndex != null ? playbackState.resumeMeasureIndex + 1 : null;
       const isCont = playbackState.active && playbackState.continuous;
-      [continuousPlayBtn, stickyPlayBtn].forEach((btn) => {
+      [continuousPlayBtn].forEach((btn) => {
         if (!btn) return;
         btn.classList.toggle('active', isCont);
         btn.setAttribute('aria-pressed', String(isCont));
@@ -789,7 +789,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       // Auto-select first vocal part that actually has notes
       const firstSinging = currentSong.parts.find((p) => p.measures.some((m) => m.notes.some((n) => !n.isRest)));
       activePartId = (firstSinging || currentSong.parts[0])?.id || null;
-      pageIdx = 0;
       setDefaultAnchorForPart();
       initSongPicker(currentSong.file);
       renderAll();
@@ -865,7 +864,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       bpmInput.value = String(currentSong.bpm);
       renderVisibilitySwitch(Boolean(currentSong.hidden));
       renderPartsUI();
-      renderPageControls();
+      updateMeasureBounds();
       renderMeasures();
       updateLyricStats();
     }
@@ -898,7 +897,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         tab.addEventListener('click', () => {
           stopAudition();
           activePartId = p.id;
-          pageIdx = 0;
           setDefaultAnchorForPart();
           renderAll();
         });
@@ -906,19 +904,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       });
     }
 
-    function renderPageControls() {
-      const list = getFilteredMeasures();
-      const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
-      if (pageIdx >= totalPages) pageIdx = totalPages - 1;
-      pageSelect.innerHTML = '';
-      for (let i = 0; i < totalPages; i++) {
-        const slice = list.slice(i * PAGE_SIZE, (i + 1) * PAGE_SIZE);
-        const opt = document.createElement('option');
-        opt.value = String(i);
-        opt.textContent = slice.length ? `M${slice[0].number} – M${slice[slice.length - 1].number}` : `第 ${i + 1} 頁`;
-        if (i === pageIdx) opt.selected = true;
-        pageSelect.appendChild(opt);
-      }
+    function updateMeasureBounds() {
       const part = getActivePart();
       const maxM = part ? part.measures.length : 1;
       lyricStartMeasure.max = String(Math.max(1, maxM));
@@ -1037,7 +1023,74 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       renderMeasures();
     }
 
-    function scheduleMeasureStep(measureIndex, continuous, runId) {
+      const CHORD_INTERVALS = {
+        '': [0, 4, 7],
+        'm': [0, 3, 7],
+        '7': [0, 4, 7, 10],
+        'maj7': [0, 4, 7, 11],
+        'm7': [0, 3, 7, 10],
+        'dim': [0, 3, 6],
+        'dim7': [0, 3, 6, 9],
+        'm7b5': [0, 3, 6, 10],
+        'aug': [0, 4, 8],
+        'sus2': [0, 2, 7],
+        'sus4': [0, 5, 7],
+        '7sus4': [0, 5, 7, 10],
+        '6': [0, 4, 7, 9],
+        'm6': [0, 3, 7, 9],
+        'add9': [0, 4, 7, 14],
+        '9': [0, 4, 7, 10, 14],
+        'm9': [0, 3, 7, 10, 14],
+        'maj9': [0, 4, 7, 11, 14],
+      };
+
+      function parseChordToMidis(token) {
+        const clean = (token || '').trim().replace(/♭/g, 'b').replace(/♯/g, '#');
+        const m = /^([A-G])([#b]?)(.*?)(?:\\/([A-G][#b]?))?$/.exec(clean);
+        if (!m) return [];
+        const alt = m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0;
+        const rootPc = ((STEP_SEMITONE[m[1]] + alt) % 12 + 12) % 12;
+        const qualRaw = (m[3] || '').trim();
+        const intervals = CHORD_INTERVALS[qualRaw] || CHORD_INTERVALS[qualRaw.toLowerCase()] || CHORD_INTERVALS[''];
+        const rootMidi = 48 + rootPc; // C3..B3
+        const notes = intervals.map((iv) => rootMidi + iv);
+        if (m[4]) {
+          const bm = /^([A-G])([#b]?)$/.exec(m[4]);
+          if (bm) {
+            const bAlt = bm[2] === '#' ? 1 : bm[2] === 'b' ? -1 : 0;
+            const bassPc = ((STEP_SEMITONE[bm[1]] + bAlt) % 12 + 12) % 12;
+            notes.unshift(36 + bassPc); // C2..B2 bass
+          }
+        }
+        return notes;
+      }
+
+      function playChordTone(midi, offsetSec, durSec, gainLevel = 0.055) {
+        if (!audioCtx || midi == null) return;
+        const t = audioCtx.currentTime + 0.015 + offsetSec;
+        const d = Math.max(0.12, durSec);
+        const freq = 440 * Math.pow(2, (midi - 69) / 12);
+        const osc = audioCtx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, t);
+        const env = audioCtx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(gainLevel, t + 0.018);
+        env.gain.exponentialRampToValueAtTime(Math.max(0.0002, gainLevel * 0.35), t + Math.min(d, 0.9));
+        env.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.06);
+        osc.connect(env);
+        env.connect(audioComp || audioCtx.destination);
+        const rec = { osc, env };
+        activeToneNodes.push(rec);
+        osc.onended = () => {
+          activeToneNodes = activeToneNodes.filter((item) => item !== rec);
+          try { osc.disconnect(); env.disconnect(); } catch (_e) {}
+        };
+        osc.start(t);
+        osc.stop(t + d + 0.08);
+      }
+
+      function scheduleMeasureStep(measureIndex, continuous, runId) {
       if (!currentSong || runId !== playRunId) return;
       const focusPart = getActivePart();
       if (!focusPart || measureIndex >= focusPart.measures.length) {
@@ -1051,18 +1104,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       playbackState.measureIndex = measureIndex;
       if (continuous) playbackState.resumeMeasureIndex = measureIndex;
       updatePlayButtonsUI();
-
-      // Auto-switch page if this measure is visible in the current filtered list on another page
-      const filteredList = getFilteredMeasures();
-      const filteredPos = filteredList.findIndex((m) => m.index === measureIndex);
-      if (filteredPos >= 0) {
-        const targetPage = Math.floor(filteredPos / PAGE_SIZE);
-        if (targetPage !== pageIdx) {
-          pageIdx = targetPage;
-          renderPageControls();
-          renderMeasures();
-        }
-      }
 
       const cardEl = measuresList.querySelector(`.m-card[data-measure-index="${measureIndex}"]`);
       if (playingBarEl) playingBarEl.classList.remove('is-playing-bar');
@@ -1082,6 +1123,20 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const barBeats = Math.max(1, focusM?.measureBeats || noteDurSum || 4);
       const barDurSec = barBeats * secPerBeat;
       let maxDurSec = barDurSec;
+
+      if (auditionChordsCheck.checked) {
+        const chordStr = (currentSong.measureChords?.[measureIndex] || '').trim();
+        if (chordStr) {
+          const tokens = chordStr.split(/\\s+/).filter(Boolean);
+          const sliceSec = barDurSec / Math.max(1, tokens.length);
+          tokens.forEach((tok, idx) => {
+            const midis = parseChordToMidis(tok);
+            const offSec = idx * sliceSec;
+            const dSec = Math.max(0.18, sliceSec * 0.94);
+            midis.forEach((mNote) => playChordTone(mNote, offSec, dSec, 0.055));
+          });
+        }
+      }
 
       partsToPlay.forEach((p) => {
         if (!p) return;
@@ -1139,8 +1194,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         if (playbackState.resumeMeasureIndex != null && playbackState.resumeMeasureIndex < part.measures.length) {
           startIdx = playbackState.resumeMeasureIndex;
         } else {
-          const slice = getFilteredMeasures().slice(pageIdx * PAGE_SIZE, (pageIdx + 1) * PAGE_SIZE);
-          startIdx = slice[0] ? slice[0].index : 0;
+          const list = getFilteredMeasures();
+          startIdx = list[0] ? list[0].index : 0;
         }
       }
       stopAudition(false);
@@ -1168,10 +1223,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         return;
       }
 
-      const slice = list.slice(pageIdx * PAGE_SIZE, (pageIdx + 1) * PAGE_SIZE);
       const preferFlat = (currentSong.keyFifths || 0) < 0;
 
-      slice.forEach((m) => {
+      list.forEach((m) => {
         const card = document.createElement('div');
         const allRest = !m.notes.some((n) => !n.isRest);
         card.className = 'm-card' + (allRest ? ' is-all-rest' : '');
@@ -1471,40 +1525,23 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     });
 
     onlyActiveCheck.addEventListener('change', () => {
-      pageIdx = 0;
-      renderPageControls();
       renderMeasures();
-    });
-    pageSelect.addEventListener('change', () => {
-      pageIdx = parseInt(pageSelect.value, 10) || 0;
-      renderMeasures();
-    });
-    document.getElementById('prevPageBtn').addEventListener('click', () => {
-      if (pageIdx > 0) {
-        pageIdx--;
-        renderPageControls();
-        renderMeasures();
-      }
-    });
-    document.getElementById('nextPageBtn').addEventListener('click', () => {
-      const totalPages = Math.max(1, Math.ceil(getFilteredMeasures().length / PAGE_SIZE));
-      if (pageIdx + 1 < totalPages) {
-        pageIdx++;
-        renderPageControls();
-        renderMeasures();
-      }
     });
     document.getElementById('jumpMeasureBtn').addEventListener('click', () => {
       const targetM = Math.max(1, parseInt(jumpMeasureInput.value, 10) || 1) - 1;
       const list = getFilteredMeasures();
-      let pos = list.findIndex((m) => m.index >= targetM);
-      if (pos < 0) pos = Math.max(0, list.length - 1);
-      pageIdx = Math.floor(pos / PAGE_SIZE);
-      renderPageControls();
-      renderMeasures();
+      let targetObj = list.find((m) => m.index >= targetM) || list[list.length - 1];
+      if (!targetObj) return;
+      const el = measuresList.querySelector(`.m-card[data-measure-index="${targetObj.index}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.classList.add('is-playing-bar');
+        setTimeout(() => {
+          if (playingBarEl !== el) el.classList.remove('is-playing-bar');
+        }, 1400);
+      }
     });
     document.getElementById('continuousPlayBtn').addEventListener('click', toggleContinuousPlayback);
-    document.getElementById('stickyPlayBtn').addEventListener('click', toggleContinuousPlayback);
     document.getElementById('stopAudioBtn').addEventListener('click', () => stopAudition(false));
     document.addEventListener('keydown', (e) => {
       if (e.code !== 'Space') return;

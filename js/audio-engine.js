@@ -1,5 +1,5 @@
 import { chordToMidiNotes } from './chord-engine.js';
-import { generateHarmonyNotes } from './harmony-engine.js?v=65';
+import { generateHarmonyNotes } from './harmony-engine.js?v=66';
 
 function midiToFreq(midi) {
   return 440 * Math.pow(2, (midi - 69) / 12);
@@ -370,6 +370,7 @@ export class AudioEngine {
     });
 
     if (hasAnyHarmony) {
+      const blendHarmony = this.harmonyFocus === 'all';
       const schedH = (dir, scale) => {
         if (scale <= 0.01) return;
         const hNotes = this.getHarmonyNotes(dir);
@@ -380,18 +381,18 @@ export class AudioEngine {
             const durSec = Math.max(0.06, n.durationBeats * secPerBeat * 0.96);
             const midi = Math.max(24, Math.min(108, n.midi + this.transpose));
             const gain = scale * n.velocity * 0.34;
-            this.triggerVocalNote(midi, t, durSec, gain);
+            this.triggerVocalNote(midi, t, durSec, gain, blendHarmony);
           }
         }
       };
       if (this.harmonyLow) {
         const lowScale =
-          this.harmonyFocus === 'low' ? 1.0 : this.harmonyFocus === 'all' ? 0.72 : 0.06;
+          this.harmonyFocus === 'low' ? 1.0 : this.harmonyFocus === 'all' ? 0.64 : 0.06;
         schedH('low', lowScale);
       }
       if (this.harmonyHigh) {
         const highScale =
-          this.harmonyFocus === 'high' ? 1.0 : this.harmonyFocus === 'all' ? 0.65 : 0.06;
+          this.harmonyFocus === 'high' ? 1.0 : this.harmonyFocus === 'all' ? 0.48 : 0.06;
         schedH('high', highScale);
       }
     }
@@ -490,7 +491,7 @@ export class AudioEngine {
     });
   }
 
-  triggerVocalNote(midi, startTime, durationSec, peakGain) {
+  triggerVocalNote(midi, startTime, durationSec, peakGain, isHarmony = false) {
     const ctx = this.ctx;
     const t0 = Math.max(startTime, ctx.currentTime + 0.004);
     const freq = midiToFreq(midi);
@@ -505,7 +506,10 @@ export class AudioEngine {
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(Math.min(2600, freq * 3.8), t0);
+    filter.frequency.setValueAtTime(
+      isHarmony ? Math.min(1800, freq * 2.6) : Math.min(2600, freq * 3.8),
+      t0
+    );
 
     const trackedNodes = [osc1, osc2];
     // Subtle vibrato on sustained notes
@@ -524,7 +528,7 @@ export class AudioEngine {
     }
 
     const mix2 = ctx.createGain();
-    mix2.gain.value = 0.25;
+    mix2.gain.value = isHarmony ? 0.14 : 0.25;
 
     const env = ctx.createGain();
     const attack = Math.min(0.035, durationSec * 0.25);

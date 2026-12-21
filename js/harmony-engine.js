@@ -57,16 +57,27 @@ function diatonicHarmony(midi, rootPc, direction) {
 
 function buildCandidates(melMidi, chordPcs, rootPc, direction, isModern) {
   const isLow = direction === 'low';
-  const minRange = isLow ? 53 : 60; // F3..D5 for low, C4..A5 for high
-  const maxRange = isLow ? 74 : 81;
+  const minRange = isLow ? 53 : 60; // F3..D5 for low, C4..G5 for high
+  const maxRange = isLow ? 74 : 79;
   const scaleSet = new Set(MAJOR_SCALE.map((iv) => (rootPc + iv) % 12));
   const chordSet = new Set(chordPcs);
 
   const cands = [];
   if (chordPcs.length > 0) {
-    const lo = isLow ? melMidi - (isModern ? 12 : 9) : melMidi + 2;
-    const hi = isLow ? melMidi - 2 : melMidi + (isModern ? 12 : 9);
+    // Keep intervals close to the melody (no wide 7ths/octaves above);
+    // when the melody climbs high (B4+), allow close-below 3rds/4ths or unison so high notes blend instead of screaming.
+    const lo = isLow
+      ? melMidi - (isModern ? 8 : 7)
+      : melMidi >= 71
+      ? melMidi - 5
+      : melMidi + 2;
+    const hi = isLow
+      ? melMidi <= 57
+        ? melMidi
+        : melMidi - 2
+      : Math.min(maxRange, melMidi + (isModern ? 7 : 6));
     for (let m = lo; m <= hi; m += 1) {
+      if (m === melMidi && melMidi < 72 && !isLow) continue;
       const pc = ((m % 12) + 12) % 12;
       if (chordSet.has(pc)) {
         cands.push({ midi: m, isChordTone: true, pc });
@@ -79,7 +90,7 @@ function buildCandidates(melMidi, chordPcs, rootPc, direction, isModern) {
   if (cands.length === 0) {
     let fallback = diatonicHarmony(melMidi, rootPc, direction);
     while (fallback < minRange && fallback + 12 < melMidi) fallback += 12;
-    while (fallback > maxRange && fallback - 12 > melMidi) fallback -= 12;
+    while (fallback > maxRange && fallback - 12 >= melMidi - 5) fallback -= 12;
     cands.push({
       midi: fallback,
       isChordTone: chordSet.has(((fallback % 12) + 12) % 12),
@@ -92,39 +103,45 @@ function buildCandidates(melMidi, chordPcs, rootPc, direction, isModern) {
 function nodeScore(cand, melMidi, rootPc, direction, isModern, isPhraseEnd) {
   const isLow = direction === 'low';
   const minRange = isLow ? 53 : 60;
-  const maxRange = isLow ? 74 : 81;
+  const maxRange = isLow ? 74 : 76; // Soft vocal ceiling at E5 (76) for high harmony
   const dist = Math.abs(melMidi - cand.midi);
   const pedalPcs = new Set([rootPc, (rootPc + 7) % 12]);
   let score = 0;
 
   if (isModern) {
-    score += cand.isChordTone ? 3.5 : 1.0;
-    if (dist === 5 || dist === 7) score += 8.5;
-    else if (dist === 8 || dist === 9) score += 8.0;
-    else if (dist === 3 || dist === 4) score += 7.0;
-    else if (dist === 10 || dist === 11) score += 4.5;
-    else if (dist === 12) score += 3.0;
-    else if (dist === 2) score += 2.0;
-    else if (dist === 6) score -= 5.0;
-    else score -= 7.0;
-    if (!isLow && pedalPcs.has(cand.pc)) score += 3.2;
+    score += cand.isChordTone ? 3.8 : 1.0;
+    if (dist === 3 || dist === 4) score += 9.5;
+    else if (dist === 5) score += 7.0;
+    else if (dist === 7) score += 5.5;
+    else if (dist === 8 || dist === 9) score += 4.0;
+    else if (dist === 0) score += melMidi >= 74 ? 0.5 : -2.0;
+    else if (dist === 2) score += 1.5;
+    else if (dist === 6 || dist === 1) score -= 7.0;
+    else score -= 10.0;
+    if (!isLow && pedalPcs.has(cand.pc)) score += 1.2;
   } else {
-    if (dist === 3 || dist === 4) score += 10.0;
-    else if (dist === 8 || dist === 9) score += 7.5;
-    else if (dist === 5 || dist === 7) score += 4.5;
-    else if (dist === 6) score -= 4.0;
-    else score -= 6.0;
+    if (dist === 3 || dist === 4) score += 11.0;
+    else if (dist === 5) score += 6.0;
+    else if (dist === 8 || dist === 9) score += 4.0;
+    else if (dist === 7) score += 3.5;
+    else if (dist === 0) score += melMidi >= 74 ? 0.5 : -2.0;
+    else if (dist === 6 || dist === 1) score -= 7.0;
+    else score -= 10.0;
   }
+
+  // Prefer staying on the intended side unless melody is in the high register (C5+)
+  if (!isLow && cand.midi < melMidi && melMidi < 72) score -= 4.5;
+  if (isLow && cand.midi > melMidi) score -= 4.5;
 
   // Phrase-end cadence stability: resolve cleanly on chord tones (avoid lingering on tensions)
   if (isPhraseEnd) {
     if (cand.isChordTone) score += 5.5;
     else score -= 6.0;
-    if (dist === 3 || dist === 4 || dist === 8 || dist === 9 || dist === 12) score += 2.0;
+    if (dist === 3 || dist === 4 || dist === 8 || dist === 9) score += 2.0;
   }
 
-  if (cand.midi < minRange) score -= (minRange - cand.midi) * 1.6;
-  if (cand.midi > maxRange) score -= (cand.midi - maxRange) * 1.6;
+  if (cand.midi < minRange) score -= (minRange - cand.midi) * 1.8;
+  if (cand.midi > maxRange) score -= (cand.midi - maxRange) * (isLow ? 1.8 : 2.8);
   return score;
 }
 
@@ -136,14 +153,14 @@ function transitionScore(prevCand, curCand, prevMel, curMel, rootPc, isModern) {
 
   // Smooth voice-leading
   if (isModern) {
-    if (leap === 0) score += 4.8; // pedal / oblique sustain
-    else if (leap <= 2) score += 2.6;
-    else if (leap <= 4) score += 1.0;
-    else score -= (leap - 4) * 0.9;
+    if (leap === 0) score += 2.0;
+    else if (leap <= 2) score += 3.2;
+    else if (leap <= 4) score += 1.5;
+    else score -= (leap - 4) * 1.1;
   } else {
-    if (leap === 0) score += 2.4;
-    else if (leap <= 2) score += 3.0;
-    else if (leap <= 4) score += 1.2;
+    if (leap === 0) score += 2.2;
+    else if (leap <= 2) score += 3.2;
+    else if (leap <= 4) score += 1.4;
     else score -= (leap - 4) * 1.2;
   }
 
@@ -153,11 +170,13 @@ function transitionScore(prevCand, curCand, prevMel, curMel, rootPc, isModern) {
   if (hMove !== 0 && mMove !== 0 && Math.sign(hMove) === Math.sign(mMove)) {
     if (prevIv === 7 && curIv === 7) score -= isModern ? 4.5 : 8.0; // parallel 5th
     if (prevIv === 0 && curIv === 0) score -= 9.0; // parallel octave
+    // Reward parallel/similar motion in 3rds or 4ths so harmony moves naturally with the melody
+    if (curIv === 3 || curIv === 4 || curIv === 5) score += 1.2;
   }
 
   // Mild bonus for contrary or oblique motion (more independent vocal line)
   if (mMove !== 0 && hMove !== 0 && Math.sign(hMove) !== Math.sign(mMove)) {
-    score += 1.4;
+    score += 1.0;
   }
 
   // Tendency-tone resolution bonus (ti -> do, fa -> mi)

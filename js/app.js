@@ -1,4 +1,4 @@
-import { AudioEngine } from './audio-engine.js?v=65';
+import { AudioEngine } from './audio-engine.js?v=66';
 import { inferChordsForScore, keyFifthsToRootPc, pcToName } from './chord-engine.js?v=45';
 import { parseMusicXML } from './musicxml-parser.js?v=45';
 import { ScoreView } from './score-view.js?v=69';

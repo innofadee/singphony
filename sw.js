@@ -1,4 +1,4 @@
-const CACHE_NAME = 'singphony-cache-v75';
+const CACHE_NAME = 'singphony-cache-v76';
 const ASSETS = [
   './',
   './index.html',
@@ -9,9 +9,9 @@ const ASSETS = [
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
   './js/app.js?v=69',
-  './js/audio-engine.js?v=65',
+  './js/audio-engine.js?v=66',
   './js/chord-engine.js?v=45',
-  './js/harmony-engine.js?v=65',
+  './js/harmony-engine.js?v=66',
   './js/musicxml-parser.js?v=45',
   './js/score-view.js?v=69',
 ];
