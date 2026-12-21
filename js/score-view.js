@@ -276,6 +276,7 @@ export class ScoreView {
     this.isRendering = false;
     this.pendingRenderArgs = null;
     this.lastScrollCenterY = -1;
+    this.lastScrollMeasureIdx = -1;
     this.resizeObserver = null;
     this.resizeTimer = null;
 
@@ -340,6 +341,8 @@ export class ScoreView {
       }
       this.osmd.render();
       this.renderedZoom = this.zoom;
+      this.lastScrollCenterY = -1;
+      this.lastScrollMeasureIdx = -1;
       this.measureRects = this.computeMeasureRects();
       this.highlightMeasure(this.activeSourceIdx, this.activeProgress, this.isPlaying, false);
     }
@@ -493,6 +496,7 @@ export class ScoreView {
       this.renderedSpotlightIdx = spotlightPartIdx;
       this.renderedZoom = this.zoom;
       this.lastScrollCenterY = -1;
+      this.lastScrollMeasureIdx = -1;
       this.measureRects = this.computeMeasureRects();
       this.setStatus('');
       this.highlightMeasure(this.activeSourceIdx, this.activeProgress, this.isPlaying, false);
@@ -622,23 +626,36 @@ export class ScoreView {
     if (shouldScroll && this.viewportEl) {
       const vpHeight = this.viewportEl.clientHeight;
       const vpWidth = this.viewportEl.clientWidth;
-      const vpLeft = this.viewportEl.scrollLeft;
-      const targetCenter = r.top + r.height / 2;
-      const scrollOpts = {};
-      let needScroll = false;
-      // Keep the active row vertically centered in the middle of the score viewport
-      if (Math.abs(targetCenter - this.lastScrollCenterY) > Math.max(20, r.height * 0.25)) {
-        this.lastScrollCenterY = targetCenter;
-        scrollOpts.top = Math.max(0, targetCenter - vpHeight * 0.5);
-        needScroll = true;
-      }
-      // Keep the active measure horizontally visible on narrow mobile viewports
-      if (r.left < vpLeft + 10 || r.left + r.width > vpLeft + vpWidth - 10) {
-        scrollOpts.left = Math.max(0, r.left - 16);
-        needScroll = true;
-      }
-      if (needScroll) {
-        this.viewportEl.scrollTo({ ...scrollOpts, behavior: 'smooth' });
+      if (vpHeight > 0 && vpWidth > 0) {
+        const vpLeft = this.viewportEl.scrollLeft;
+        const targetCenter = r.top + r.height / 2;
+        const measureChanged = this.activeSourceIdx !== this.lastScrollMeasureIdx;
+        const scrollOpts = {};
+        let needScroll = false;
+        // Keep the active row vertically centered in the middle of the score viewport
+        if (Math.abs(targetCenter - this.lastScrollCenterY) > Math.max(20, r.height * 0.25)) {
+          this.lastScrollCenterY = targetCenter;
+          scrollOpts.top = Math.max(0, targetCenter - vpHeight * 0.5);
+          needScroll = true;
+        }
+        // Keep the active measure horizontally visible on narrow mobile viewports (only once per
+        // measure so repeated rAF ticks do not cancel an in-flight smooth scroll).
+        if (measureChanged) {
+          this.lastScrollMeasureIdx = this.activeSourceIdx;
+          if (r.width >= vpWidth - 20) {
+            scrollOpts.left = Math.max(0, r.left - 12);
+            needScroll = true;
+          } else if (r.left < vpLeft + 10) {
+            scrollOpts.left = Math.max(0, r.left - 16);
+            needScroll = true;
+          } else if (r.left + r.width > vpLeft + vpWidth - 10) {
+            scrollOpts.left = Math.max(0, r.left + r.width - vpWidth + 16);
+            needScroll = true;
+          }
+        }
+        if (needScroll) {
+          this.viewportEl.scrollTo({ ...scrollOpts, behavior: 'smooth' });
+        }
       }
     }
   }

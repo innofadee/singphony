@@ -1,7 +1,7 @@
 import { AudioEngine } from './audio-engine.js?v=65';
 import { inferChordsForScore, keyFifthsToRootPc, pcToName } from './chord-engine.js?v=45';
 import { parseMusicXML } from './musicxml-parser.js?v=45';
-import { ScoreView } from './score-view.js?v=68';
+import { ScoreView } from './score-view.js?v=69';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const SOLFEGE_MOVABLE = ['Do', 'Di', 'Re', 'Me', 'Mi', 'Fa', 'Fi', 'Sol', 'Le', 'La', 'Te', 'Ti'];
@@ -778,7 +778,13 @@ class SingphonyApp {
     this.renderPublicLibrary();
     const visibleSongs = this.getVisibleSongs();
     if (visibleSongs.length > 0 && !this.score) {
-      await this.openLibrarySong(visibleSongs[0], false);
+      let lastSongId = null;
+      try {
+        lastSongId = localStorage.getItem('singphony_last_song_id');
+      } catch {}
+      const initialSong =
+        (lastSongId && visibleSongs.find((s) => s.id === lastSongId)) || visibleSongs[0];
+      await this.openLibrarySong(initialSong, false);
     } else if (visibleSongs.length === 0) {
       this.openSongModal(true);
       this.el.scoreTitle.textContent = '尚未有歌曲';
@@ -832,6 +838,11 @@ class SingphonyApp {
       const xmlText = await res.text();
       this.activeSongId = song.id;
       this.activeXmlText = xmlText;
+      if (closeAfter) {
+        try {
+          localStorage.setItem('singphony_last_song_id', song.id);
+        } catch {}
+      }
       const parsed = parseMusicXML(xmlText, song.title);
       if (song.defaultBpm) parsed.defaultBpm = song.defaultBpm;
       this.loadScore(parsed);
@@ -878,7 +889,7 @@ class SingphonyApp {
     this.el.loopStartInput.max = String(score.measures.length);
     this.el.loopEndInput.max = String(score.measures.length);
 
-    this.updateBpm(Number(localStorage.getItem('singphony_last_bpm')) || score.defaultBpm, false);
+    this.updateBpm(score.defaultBpm);
     this.updateTranspose(0);
 
     // Restore previously chosen choir/vocal part (or harmony settings) for this song
@@ -910,13 +921,8 @@ class SingphonyApp {
     this.engine.emitProgress(0);
   }
 
-  updateBpm(val, persist = true) {
+  updateBpm(val) {
     this.engine.setBpm(val);
-    if (persist) {
-      try {
-        localStorage.setItem('singphony_last_bpm', String(this.engine.bpm));
-      } catch {}
-    }
     this.el.bpmValue.textContent = String(this.engine.bpm);
     this.el.bpmInlineVal.textContent = `${this.engine.bpm} BPM`;
     this.el.bpmSlider.value = String(this.engine.bpm);
