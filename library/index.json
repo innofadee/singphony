@@ -1,6 +1,17 @@
 {
   "songs": [
     {
+      "id": "yb-015-20261221094948",
+      "title": "YB_015 聽憑主路",
+      "subtitle": "1 聲部 · 85 小節",
+      "defaultBpm": 72,
+      "partsCount": 1,
+      "measuresCount": 85,
+      "file": "library/yb-015-20261221094948.musicxml",
+      "updatedAt": "2026-12-21T09:52:06.690798+00:00",
+      "hidden": true
+    },
+    {
       "id": "song-20261221090740",
       "title": "舉世無雙",
       "subtitle": "1 聲部 · 25 小節",
