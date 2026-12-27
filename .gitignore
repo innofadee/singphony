@@ -1,0 +1,15 @@
+.DS_Store
+node_modules/
+dist/
+.env
+.env.*
+*.log
+__pycache__/
+.venv/
+samples/
+*.musicxml
+library/
+*.mxl
+*.mid
+*.midi
+tools/_work/
