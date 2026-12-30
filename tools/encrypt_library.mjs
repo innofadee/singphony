@@ -31,7 +31,7 @@ const SALT_LENGTH = 16;
 const IV_LENGTH = 12;
 
 function parseArgs(argv) {
-  const args = { src: 'library', out: 'library-enc', reuseSalt: false };
+  const args = { src: 'library', out: 'library-enc', reuseSalt: false, saveEnv: true };
   for (let i = 0; i < argv.length; i += 1) {
     const tok = argv[i];
     if (tok === '--src' && argv[i + 1]) {
@@ -42,8 +42,10 @@ function parseArgs(argv) {
       i += 1;
     } else if (tok === '--reuse-salt') {
       args.reuseSalt = true;
+    } else if (tok === '--no-save-env') {
+      args.saveEnv = false;
     } else if (tok === '-h' || tok === '--help') {
-      console.log('Usage: node tools/encrypt_library.mjs [--src library] [--out library-enc] [--reuse-salt]');
+      console.log('Usage: node tools/encrypt_library.mjs [--src library] [--out library-enc] [--reuse-salt] [--no-save-env]');
       process.exit(0);
     }
   }
@@ -61,15 +63,42 @@ function readDotEnvPassword(envPath) {
     const key = line.slice(0, eq).trim();
     if (key !== 'SINGPHONY_PASSWORD') continue;
     let val = line.slice(eq + 1).trim();
-    if (
-      (val.startsWith('"') && val.endsWith('"')) ||
-      (val.startsWith("'") && val.endsWith("'"))
-    ) {
+    if (val.startsWith('"') && val.endsWith('"') && val.length >= 2) {
+      val = val.slice(1, -1).replace(/\\(["\\])/g, '$1');
+    } else if (val.startsWith("'") && val.endsWith("'") && val.length >= 2) {
       val = val.slice(1, -1);
     }
     return val;
   }
   return '';
+}
+
+function formatDotEnvValue(val) {
+  if (/^[A-Za-z0-9_@./+-]+$/.test(val)) return val;
+  return `"${val.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function saveDotEnvPassword(envPath, password) {
+  const entry = `SINGPHONY_PASSWORD=${formatDotEnvValue(password)}`;
+  let lines = [];
+  if (fs.existsSync(envPath)) {
+    lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+    while (lines.length > 0 && lines[lines.length - 1] === '') {
+      lines.pop();
+    }
+    const idx = lines.findIndex((raw) => {
+      const trimmed = raw.trim();
+      return trimmed && !trimmed.startsWith('#') && trimmed.split('=')[0].trim() === 'SINGPHONY_PASSWORD';
+    });
+    if (idx !== -1) {
+      lines[idx] = entry;
+    } else {
+      lines.push(entry);
+    }
+  } else {
+    lines.push(entry);
+  }
+  fs.writeFileSync(envPath, `${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
 }
 
 function promptPasswordHidden(promptText) {
@@ -102,12 +131,13 @@ function promptPasswordHidden(promptText) {
   });
 }
 
-async function resolvePassword() {
+async function resolvePassword({ saveEnv = true } = {}) {
   const fromEnv = process.env.SINGPHONY_PASSWORD;
   if (fromEnv) return fromEnv;
-  const fromDotEnv = readDotEnvPassword(path.join(ROOT_DIR, '.env'));
+  const envPath = path.join(ROOT_DIR, '.env');
+  const fromDotEnv = readDotEnvPassword(envPath);
   if (fromDotEnv) return fromDotEnv;
-  const pwd = await promptPasswordHidden('請輸入曲庫加密密碼：');
+  const pwd = await promptPasswordHidden('首次加密曲庫，請設定加密密碼：');
   if (!pwd) {
     throw new Error('密碼不能為空。');
   }
@@ -115,6 +145,10 @@ async function resolvePassword() {
     const confirm = await promptPasswordHidden('請再輸入一次密碼確認：');
     if (confirm !== pwd) {
       throw new Error('兩次輸入的密碼不一致。');
+    }
+    if (saveEnv) {
+      saveDotEnvPassword(envPath, pwd);
+      console.log('已將 SINGPHONY_PASSWORD 儲存至 .env（日後將自動讀取）。');
     }
   }
   return pwd;
@@ -157,7 +191,7 @@ async function main() {
     throw new Error(`找不到曲庫索引檔：${indexPath}`);
   }
 
-  const password = await resolvePassword();
+  const password = await resolvePassword({ saveEnv: args.saveEnv });
   const rawIndex = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
   const songs = Array.isArray(rawIndex.songs) ? rawIndex.songs : [];
 

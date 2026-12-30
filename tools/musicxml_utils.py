@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import getpass
 import json
+import os
 import re
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -255,11 +258,96 @@ def move_song_entry(index_path: Path, file_ref: str, direction: str) -> list[dic
     return songs
 
 
+def _read_dotenv_password(env_path: Path) -> str:
+    if not env_path.exists():
+        return ''
+    for raw in env_path.read_text(encoding='utf-8').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, val = line.split('=', 1)
+        if key.strip() != 'SINGPHONY_PASSWORD':
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == '"' and val[-1] == '"':
+            val = val[1:-1].replace('\\\\', '\\').replace('\\"', '"')
+        elif len(val) >= 2 and val[0] == "'" and val[-1] == "'":
+            val = val[1:-1]
+        return val
+    return ''
+
+
+def _format_dotenv_value(val: str) -> str:
+    if re.fullmatch(r'[A-Za-z0-9_@./+-]+', val):
+        return val
+    escaped = val.replace('\\', '\\\\').replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _save_dotenv_password(env_path: Path, password: str) -> None:
+    entry = f'SINGPHONY_PASSWORD={_format_dotenv_value(password)}'
+    lines: list[str] = []
+    if env_path.exists():
+        lines = env_path.read_text(encoding='utf-8').splitlines()
+        while lines and lines[-1] == '':
+            lines.pop()
+        replaced = False
+        for i, raw in enumerate(lines):
+            trimmed = raw.strip()
+            if trimmed and not trimmed.startswith('#') and '=' in trimmed:
+                if trimmed.split('=', 1)[0].strip() == 'SINGPHONY_PASSWORD':
+                    lines[i] = entry
+                    replaced = True
+                    break
+        if not replaced:
+            lines.append(entry)
+    else:
+        lines.append(entry)
+    env_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    try:
+        os.chmod(env_path, 0o600)
+    except OSError:
+        pass
+
+
+def ensure_vault_password(root_dir: Path) -> None:
+    """Ensure SINGPHONY_PASSWORD is available via env or .env, prompting once on TTY."""
+    if os.environ.get('SINGPHONY_PASSWORD'):
+        return
+    env_path = root_dir / '.env'
+    if _read_dotenv_password(env_path):
+        return
+    if not sys.stdin.isatty():
+        raise RuntimeError(
+            '未設定曲庫加密密碼：請於專案根目錄建立 .env 並加入 SINGPHONY_PASSWORD=你的密碼，'
+            '或設定 SINGPHONY_PASSWORD 環境變數後重試。'
+        )
+    pwd = getpass.getpass('首次加密曲庫，請設定加密密碼：')
+    if not pwd:
+        raise RuntimeError('密碼不能為空。')
+    confirm = getpass.getpass('請再輸入一次密碼確認：')
+    if confirm != pwd:
+        raise RuntimeError('兩次輸入的密碼不一致。')
+    _save_dotenv_password(env_path, pwd)
+    print('已將 SINGPHONY_PASSWORD 儲存至 .env（日後將自動讀取）。')
+
+
 def git_publish_library(root_dir: Path, commit_message: str) -> bool:
     encrypt_script = root_dir / 'tools' / 'encrypt_library.mjs'
     if not encrypt_script.exists():
         raise FileNotFoundError(f'找不到加密腳本：{encrypt_script}')
-    subprocess.run(['node', str(encrypt_script)], cwd=str(root_dir), check=True)
+    ensure_vault_password(root_dir)
+    enc_res = subprocess.run(
+        ['node', str(encrypt_script)],
+        cwd=str(root_dir),
+        capture_output=True,
+        text=True,
+    )
+    if enc_res.returncode != 0:
+        detail = (enc_res.stderr or enc_res.stdout or '').strip()
+        raise RuntimeError(detail or f'加密失敗（exit code {enc_res.returncode}）')
+    if enc_res.stdout.strip():
+        print(enc_res.stdout.strip())
     subprocess.run(['git', '-C', str(root_dir), 'add', '-A', 'library-enc/'], check=True)
     diff_check = subprocess.run(['git', '-C', str(root_dir), 'diff', '--cached', '--quiet'])
     if diff_check.returncode == 0:
